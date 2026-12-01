@@ -247,8 +247,16 @@ def request(real_ip="203.0.113.9", proto=None, extra=None):
     return SimpleNamespace(META=meta, method="GET")
 
 
+PART = "P" * 32  # 1.18.61: the route needs a part; its store is stubbed for the serve only
+
+
 def fetch(**kw):
-    return V.InstallerDownloadView().get(request(**kw))
+    original = ad.get_installer_part
+    ad.get_installer_part = lambda create=False: PART
+    try:
+        return V.InstallerDownloadView().get(request(**kw), part=PART)
+    finally:
+        ad.get_installer_part = original
 
 
 

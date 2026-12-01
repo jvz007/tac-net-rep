@@ -323,8 +323,9 @@ def request(real_ip="203.0.113.9", proto=None, extra=None):
 
 
 def fetch(part=None, **kw):
+    # 1.18.61: the view always takes a part. No part given means the stored one (or a well-formed guess when nothing is stored).
     if part is None:
-        return V.InstallerDownloadView().get(request(**kw))
+        part = part_now() or "A" * 32
     return V.InstallerDownloadView().get(request(**kw), part=part)
 
 
@@ -354,7 +355,7 @@ def remember():
 
 
 def nothing_published_404():
-    """The reference answer: the fixed route with nothing published."""
+    """The reference answer: the part route with the right part and nothing published."""
     saved = dict(STORE)
     STORE.clear()
     answer = fetch()
@@ -421,8 +422,8 @@ good_ok(fetch(part=part_now()))
 
 # (d) compare_digest on utf-8 bytes; the anonymous route never writes
 views_src = (APP / "agent_download_views.py").read_text(encoding="utf-8")
-must('hmac.compare_digest(str(part).encode("utf-8", "replace"), stored.encode("utf-8"))' in views_src, "compare_digest on utf-8 bytes")
-part_block = views_src[views_src.index("if part is not None:"):views_src.index("try:\n            row = ad.load_installer()")]
+must('hmac.compare_digest(part.encode("utf-8"), stored.encode("utf-8"))' in views_src, "compare_digest on utf-8 bytes")
+part_block = views_src[views_src.index("stored = ad.get_installer_part()"):views_src.index("try:\n            row = ad.load_installer()")]
 must("create=True" not in part_block and ".update(" not in part_block and ".save(" not in part_block and "get_installer_part()" in part_block, "the route's part check only reads")
 reset()
 r = fetch(part="A" * 32)
@@ -440,13 +441,18 @@ same_404(fetch(part=""), reference, "an empty stored part matches an empty path 
 CONFIG["row"] = {"part": "short", "updated_by": None}
 same_404(fetch(part="short"), reference, "a malformed stored part matches nothing, not even itself")
 
-# (e) the fixed route is unchanged
+# (e) the fixed route is gone (1.18.61): the view cannot be called without a part
 reset()
 publish()
+try:
+    V.InstallerDownloadView().get(request())
+    must(False, "the view must require a part")
+except TypeError:
+    pass
 good_ok(fetch())
 STORE.clear()
 r = fetch()
-must(r.status_code == 404 and r.content == b"", "the fixed route still answers 404 when nothing is published")
+must(r.status_code == 404 and r.content == b"", "the part route answers 404 when nothing is published")
 
 # (f) a refusal reads nothing more; a store fault is 503; plain text is 403; busy slots are 503
 reset()
@@ -579,9 +585,9 @@ for needle in ("SessionAuthenticated", "RuntimeSettingsWriteMinThrottle", "Runti
 must("installer_address_part" not in view_src and "get_installer_part" not in view_src, "the view never touches the part")
 urls_src = (APP / "urls.py").read_text(encoding="utf-8")
 must('path("endpoint-agent/<str:part>/installer.msi", InstallerDownloadView.as_view(), name="tec-tac-endpoint-agent-installer-part")' in urls_src, "part route")
-must('path("endpoint-agent/installer.msi", InstallerDownloadView.as_view(), name="tec-tac-endpoint-agent-installer")' in urls_src, "fixed route kept")
+must("endpoint-agent/installer.msi" not in urls_src, "the fixed route is gone (1.18.61)")
 must('path("system/installer-address/regenerate/", InstallerAddressRegenerateView.as_view()' in urls_src, "regenerate route")
-must(urls_src.index('"endpoint-agent/installer.msi"') < urls_src.index('"endpoint-agent/<str:part>/installer.msi"'), "the fixed route is matched first")
+must(urls_src.count("installer.msi") == 1, "the part route is the only installer route")
 
 # (l) the part is in no log record, no audit row and no source-level log line
 all_logs = "\n".join(r.getMessage() + " " + str(r.exc_info) for r in LOG_RECORDS)
@@ -602,7 +608,7 @@ must(ad.CAPABILITY_VERSION == "1.2.0" and meta["version"] == "1.2.0" and meta["r
 must(meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address"], meta["operations"])
 must(meta["operation_versions"]["installer_address"] == {"added_in": "1.2.0", "requires_framework": ">=1.18.60"}, "installer_address version info")
 must("installer_address" in meta["operations_detail"] and "url" in meta["operations_detail"]["publish_installer"], "detail text")
-must(meta["installer"]["route"]["path"] == "/api/tfd/endpoint-agent/installer.msi" and "deprecated" in meta["installer"]["route"], "the fixed route is marked deprecated")
+must("route" not in meta["installer"] and meta["installer"]["removed_route"]["path"] == "/api/tfd/endpoint-agent/installer.msi" and "removed" in meta["installer"]["removed_route"], "the fixed route is marked removed")
 must(meta["installer"]["address_route"]["path"] == "/api/tfd/endpoint-agent/<part>/installer.msi", "the address route")
 for name in ("grant_download", "revoke_download"):
     must(meta["operation_versions"][name] == {"added_in": "1.0.0", "requires_framework": ">=1.18.37"}, name)
@@ -628,15 +634,15 @@ must("url" in index[("tec_tac.agent_downloads", "publish_installer")]["purpose"]
 details = values["HTTP_CONTRACT_DETAILS"]
 part_row = details["/api/tfd/endpoint-agent/<str:part>/installer.msi"]["GET"]
 must(part_row["authorization"].startswith("none") and set(part_row["errors"]) == {"403", "404", "405", "503"} and "Added in 1.18.60" in " ".join(part_row["notes"]), "part route detail")
-fixed_row = details["/api/tfd/endpoint-agent/installer.msi"]["GET"]
-must(fixed_row["notes"][0].startswith("DEPRECATED since 1.18.60") and set(fixed_row["errors"]) == {"403", "404", "405", "503"}, "fixed route marked deprecated, errors unchanged")
+must("/api/tfd/endpoint-agent/installer.msi" not in details, "no contract row for the removed fixed route")
+must("REMOVED in Core 1.18.61" in " ".join(part_row["notes"]), "the address row says the fixed route was removed")
 regen_row = details["/api/tfd/system/installer-address/regenerate/"]["POST"]
 must("superuser" in regen_row["authorization"] and "confirm" in regen_row["request"] and set(regen_row["errors"]) == {"400", "403", "429", "503"} and "never the part" in " ".join(regen_row["notes"]), "regenerate detail")
 must(any(r.startswith("First-install address of the public installer (core.agent_downloads 1.2.0, Core 1.18.60") for r in values["RULES"]), "the rule sentence exists")
 must(any(r.startswith("Public Endpoint Agent installer (core.agent_downloads 1.1.0, Core 1.18.39, AD-74)") for r in values["RULES"]), "the 1.1.0 rule sentence is kept")
 doc = (ROOT / "docs" / "agent-downloads.md").read_text(encoding="utf-8")
 for needle in ("installer_address", "/api/tfd/endpoint-agent/<part>/installer.msi", "/api/tfd/system/installer-address/regenerate/", "32 random URL-safe characters", "agent-installer-address",
-               "never the part", "deprecated", "0.1.9", '"confirm": true', "constant time"):
+               "never the part", "removed", "0.1.9", '"confirm": true', "constant time"):
     must(needle in doc, f"docs name {needle}")
 caps = (ROOT / "docs" / "capabilities.md").read_text(encoding="utf-8")
 must("installer_address" in caps and "1.2.0" in caps, "capabilities.md has the 1.2.0 line")

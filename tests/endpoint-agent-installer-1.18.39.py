@@ -167,6 +167,7 @@ H.audit_stub._record_agent_installer = record_agent_installer
 H.audit_stub._record_agent_download = record_agent_download
 ad = importlib.import_module("tec_tac.agent_downloads")
 V = importlib.import_module("tec_tac.agent_download_views")
+PART = "P" * 32  # 1.18.61: the route needs a part; the store of it is stubbed here (installer-address-1.18.60.py tests the real one)
 et = H.et
 ad._now = lambda: WALL[0]
 MODULE = "endpoint-agent-management"
@@ -230,7 +231,12 @@ def request(real_ip="203.0.113.9", proto=None, extra=None):
 
 
 def fetch(**kw):
-    return V.InstallerDownloadView().get(request(**kw))
+    original = ad.get_installer_part
+    ad.get_installer_part = lambda create=False: PART  # only for the serve; publish keeps the harness's real (model-less) answer
+    try:
+        return V.InstallerDownloadView().get(request(**kw), part=PART)
+    finally:
+        ad.get_installer_part = original
 
 
 # ------------------------------------------------------------------------------------------------ capability version and operations
@@ -244,7 +250,7 @@ for name in ("grant_download", "revoke_download"):
 for name in ("publish_installer", "unpublish_installer"):
     must(meta["operation_versions"][name] == {"added_in": "1.1.0", "requires_framework": ">=1.18.39"}, f"{name} version info")
     must(name in meta["operations_detail"], f"{name} has a detail")
-must(meta["installer"]["publishers"] == ["endpoint-agent-management"] and meta["installer"]["route"]["path"] == "/api/tfd/endpoint-agent/installer.msi", "installer block")
+must(meta["installer"]["publishers"] == ["endpoint-agent-management"] and meta["installer"]["address_route"]["path"] == "/api/tfd/endpoint-agent/<part>/installer.msi" and "route" not in meta["installer"] and "removed" in meta["installer"]["removed_route"], "installer block (1.18.61: the fixed route is removed)")
 must(meta["route"]["path"] == "/api/tfd/agent-downloads/<str:token>/", "the 1.0.0 route entry is unchanged")
 must(ad.INSTALLER_PUBLISHERS == ("endpoint-agent-management",), "Core names exactly one publisher")
 for op in ("publish_installer", "unpublish_installer"):
@@ -551,7 +557,7 @@ must(set(model_fields) == {"slot", "module_id", "path", "sha256", "size", "versi
 must("auto_now" in model_fields["published_at"][1], "published_at is set on every save")
 must(len(list((APP / "migrations").glob("0046_*.py"))) == 1 and len(list((APP / "migrations").glob("0047_*.py"))) == 1, "one 0046 and one 0047")  # 1.18.40: 0047 depends on 0046 (checked in installer-serve-cost-1.18.40.py)
 urls_src = (APP / "urls.py").read_text(encoding="utf-8")
-must('path("endpoint-agent/installer.msi", InstallerDownloadView.as_view()' in urls_src and "InstallerDownloadView" in urls_src.split("urlpatterns")[0], "the route is in urls.py")
+must('path("endpoint-agent/<str:part>/installer.msi", InstallerDownloadView.as_view()' in urls_src and "endpoint-agent/installer.msi" not in urls_src and "InstallerDownloadView" in urls_src.split("urlpatterns")[0], "the route is in urls.py")
 openapi_src = (APP / "openapi.py").read_text(encoding="utf-8")
 must('("/api/tfd/endpoint-agent/", "Tec-Tac · Agent Downloads")' in openapi_src, "the OpenAPI group carries the route")
 tree = ast.parse((APP / "contracts.py").read_text(encoding="utf-8"))
@@ -567,8 +573,8 @@ for name in ("publish_installer", "unpublish_installer"):
     for needle in ("1.18.39", "core.agent_downloads 1.1.0", ">=1.18.39", "custom:agent-installer-"):
         must(needle in row["purpose"], f"{name} purpose lacks {needle!r}")
 must("endpoint-agent-management" in index[("tec_tac.agent_downloads", "publish_installer")]["purpose"], "publish names the one publisher")
-detail = values["HTTP_CONTRACT_DETAILS"]["/api/tfd/endpoint-agent/installer.msi"]["GET"]
-must(detail["authorization"].startswith("none") and set(detail["errors"]) == {"403", "404", "405", "503"} and "Added in 1.18.39" in " ".join(detail["notes"]), "HTTP detail")
+detail = values["HTTP_CONTRACT_DETAILS"]["/api/tfd/endpoint-agent/<str:part>/installer.msi"]["GET"]
+must(detail["authorization"].startswith("none") and set(detail["errors"]) == {"403", "404", "405", "503"} and "Added in 1.18.60" in " ".join(detail["notes"]) and "/api/tfd/endpoint-agent/installer.msi" not in values["HTTP_CONTRACT_DETAILS"], "HTTP detail (1.18.61: no row for the fixed route)")
 must("X-Content-SHA256" in detail["response"] and "redirect" in detail["response"].lower(), "HTTP detail response")
 must(any(r.startswith("Public Endpoint Agent installer (core.agent_downloads 1.1.0, Core 1.18.39, AD-74)") for r in values["RULES"]), "the rule sentence exists")
 must(any(r.startswith("Agent downloads (core.agent_downloads 1.0.0, Core 1.18.37)") for r in values["RULES"]), "the 1.0.0 rule sentence is kept")

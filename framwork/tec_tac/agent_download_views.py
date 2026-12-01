@@ -1,8 +1,8 @@
 """GET /api/tfd/agent-downloads/<token>/ (Core 1.18.37, capability core.agent_downloads 1.0.0) and, since Core 1.18.39 (capability 1.1.0,
 AD-74), GET /api/tfd/endpoint-agent/installer.msi: the one public Endpoint Agent installer, with no sign-in (InstallerDownloadView, at the
-end of this file). Since Core 1.18.60 (capability 1.2.0) the same view also serves GET /api/tfd/endpoint-agent/<part>/installer.msi, where
-<part> is the random part of this server (agent_downloads.get_installer_part); the fixed route is deprecated and stays until Endpoint Agent
-Management 0.1.9 is signed.
+end of this file). Since Core 1.18.60 (capability 1.2.0) the view serves GET /api/tfd/endpoint-agent/<part>/installer.msi, where
+<part> is the random part of this server (agent_downloads.get_installer_part). Core 1.18.61 removed the fixed route without a part: it
+answers 404 like any unknown path.
 
 Serves the one file a verified module granted to the one device that asks. The device proves who it is with the same headers as the
 endpoint websocket (Authorization: Token <Tactical agent token>, X-Agent-Id), checked by the same code (AD-54 E5) and counted by the same
@@ -141,14 +141,35 @@ class AgentDownloadView(APIView):
         return response
 
 
+_INSTALLER_MASKED_PATH = "/api/tfd/endpoint-agent/<part>/installer.msi"
+
+
+def _unavailable(request) -> HttpResponse:
+    """The one way this route answers a 503 (1.18.61). Django's request logger writes 'Service Unavailable: <request.path>' for every status
+    from 500 up, and the path of this route holds the part. response._has_been_logged is the flag that logger checks, so it writes nothing.
+    As a second guard the path on the request is replaced by a mask. nginx's access log still holds the real path: the part is an address, not
+    a credential."""
+    response = _empty(503, 30)
+    response._has_been_logged = True
+    for target in (request, getattr(request, "_request", None)):
+        if target is None:
+            continue
+        target.path = _INSTALLER_MASKED_PATH
+        target.path_info = _INSTALLER_MASKED_PATH
+    return response
+
+
 class InstallerDownloadView(APIView):
-    """GET /api/tfd/endpoint-agent/installer.msi (1.18.39, AD-74): the one file the publisher module marked as the current installer.
+    """GET /api/tfd/endpoint-agent/<part>/installer.msi (1.18.39, AD-74; the part since 1.18.60): the one file the publisher module marked as
+    the current installer. The fixed route without a part was removed in 1.18.61.
 
     No sign-in, no code, no expiry and never a redirect. The MSI carries no secret: the agent it installs cannot connect without its own
     token. Core hashed the file once, at publish, and stored its size and modified time (1.18.40). A serve re-hashes only when either differs,
     so a changed file, a symlink or a module that is no longer installed answers 404 with an empty body, and so does a disabled publisher
     module (the row stays; the file is served again when the module is enabled). Its own in-flight counter (2) keeps an anonymous flood
-    away from the device downloads, and the slot is taken before anything else is read, so a refused request costs one cache increment.
+    away from the device downloads. Since 1.18.61 the part is checked first (shape, then one read of the stored part and a constant-time
+    compare) and only a request that holds the right part takes a slot: a flood of well-formed wrong parts costs one indexed read each, and
+    the per-address rate limit stays with the WAF. Every 503 goes through _unavailable, so Django's request logger never writes the part.
     No audit row per download. Reasons are logged as codes only."""
 
     authentication_classes = []
@@ -156,37 +177,35 @@ class InstallerDownloadView(APIView):
     throttle_classes = []
     http_method_names = ["get"]
 
-    def get(self, request, part=None):
+    def get(self, request, part):
         if et.forwarded_plaintext(_scope(request)):
             return _empty(403)
+        if not isinstance(part, str) or ad.INSTALLER_PART_PATTERN.fullmatch(part) is None:
+            return _empty(404)
+        # One read, a constant-time compare, and the same empty 404 as nothing published. Never writes.
+        try:
+            stored = ad.get_installer_part()
+        except Exception:
+            logger.warning("Agent installer address store unavailable.")
+            return _unavailable(request)
+        if not stored or not hmac.compare_digest(part.encode("utf-8"), stored.encode("utf-8")):
+            return _empty(404)
         try:
             if not ad.acquire_slot(ad.INSTALLER_INFLIGHT_KEY, limit=ad.INSTALLER_MAX_INFLIGHT):
-                return _empty(503, 30)
+                return _unavailable(request)
         except Exception:
             logger.warning("Agent installer slot store unavailable.")
-            return _empty(503, 30)
+            return _unavailable(request)
 
         def release():
             ad.release_slot(ad.INSTALLER_INFLIGHT_KEY)
 
-        if part is not None:
-            # 1.18.60: the per-server address. One read, a constant-time compare, and the same empty 404 as nothing published. Never writes.
-            try:
-                stored = ad.get_installer_part()
-            except Exception:
-                logger.warning("Agent installer address store unavailable.")
-                release()
-                return _empty(503, 30)
-            same = hmac.compare_digest(str(part).encode("utf-8", "replace"), stored.encode("utf-8"))
-            if not same or not stored:
-                release()
-                return _empty(404)
         try:
             row = ad.load_installer()
         except Exception:
             logger.warning("Agent installer store unavailable.")
             release()
-            return _empty(503, 30)
+            return _unavailable(request)
         if row is None:
             release()
             return _empty(404)
@@ -195,7 +214,7 @@ class InstallerDownloadView(APIView):
         except Exception:
             logger.warning("Agent installer publisher state unavailable.")
             release()
-            return _empty(503, 30)
+            return _unavailable(request)
         if not enabled:
             logger.warning("Agent installer file refused (publisher_disabled).")
             release()
@@ -205,7 +224,7 @@ class InstallerDownloadView(APIView):
         except Exception:
             logger.warning("Agent installer file could not be read.")
             release()
-            return _empty(503, 30)
+            return _unavailable(request)
         if reason:
             logger.warning("Agent installer file refused (%s).", reason)
             release()
@@ -215,7 +234,7 @@ class InstallerDownloadView(APIView):
         except Exception:
             handle.close()
             release()
-            return _empty(503, 30)
+            return _unavailable(request)
         self._heal(row, handle)
         response["Content-Length"] = str(size)
         response["Content-Disposition"] = f'attachment; filename="{ad.safe_file_name(row["path"])}"'

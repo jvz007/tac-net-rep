@@ -119,7 +119,9 @@ Returns `{outcome, unpublished}`. It removes the installer only when it is yours
 
 ### The address
 
-`GET https://<host>/api/tfd/endpoint-agent/installer.msi`
+`GET https://<host>/api/tfd/endpoint-agent/<part>/installer.msi`
+
+The address has a random `<part>` that differs on every server (see "The first-install address" below). The old fixed address without a part was removed in Core 1.18.61 and answers `404` like any unknown path.
 
 No sign-in, no code, no expiry. The MSI holds no secret: the agent it installs cannot connect without its own token. Core never redirects.
 
@@ -127,13 +129,13 @@ No sign-in, no code, no expiry. The MSI holds no secret: the agent it installs c
 |---|---|
 | `200` | The raw file. Headers: `Content-Length`, `Content-Disposition: attachment` (the safe file name), `X-Content-SHA256` (the published hash), `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Content-Type: application/octet-stream`. |
 | `403` | The proxy says the connection was plain text. |
-| `404` | Nothing is published, or the file no longer matches: it changed, is a symlink now, is missing, or the publisher module is disabled or no longer installed. Empty body. The row stays, so the file is served again when the module is enabled. |
+| `404` | The part is wrong, short, long or old, nothing is published, or the file no longer matches: it changed, is a symlink now, is missing, or the publisher module is disabled or no longer installed. Empty body. The row stays, so the file is served again when the module is enabled. |
 | `405` | Not a GET. |
-| `503` | Both installer slots are busy, or a server fault. `Retry-After: 30`. |
+| `503` | Both installer slots are busy, or a server fault. `Retry-After: 30`. Only a request that holds the right part can get it. Core's request log does not write the path of a `503` (1.18.61). |
 
 Core hashes the file once, at publish, and stores its size and modified time with the hash. At every serve it re-checks the path and opens the file with the same descriptor it then sends. It reads the file again to recompute the SHA-256 only when the size or modified time differ from the published ones. A row published by 1.18.39 has no modified time: it is hashed once on its first serve, which stores the time. Someone who can write the publisher's folder and also set the modified time back could swap the bytes without a re-hash; that needs the same access that already controls the module's code.
 
-The route has its own counter of 2 downloads in flight (the device route keeps 8), separate from the device route, so a flood of anonymous requests cannot block agent updates. The slot is taken first: once both are busy, a request costs one cache increment and gets `503` with `Retry-After: 30`.
+The route has its own counter of 2 downloads in flight (the device route keeps 8), separate from the device route, so a flood of anonymous requests cannot block agent updates. The part is checked first, then the slot (1.18.61). A wrong or malformed part gets `404` and never takes a slot. A flood of well-formed wrong parts costs one indexed read of the settings singleton each, the same read a valid request makes. Once both slots are busy, a request that holds the right part gets `503` with `Retry-After: 30`. The per-address rate limit stays with the web application firewall.
 
 ### What is audited, and what is not
 
@@ -143,7 +145,7 @@ An anonymous download writes no row. The per-address rate limit and buffering fo
 
 ### Web server
 
-nginx and uwsgi must pass `GET /api/tfd/endpoint-agent/installer.msi` and `GET /api/tfd/endpoint-agent/<part>/installer.msi` to Django. A static-file rule for `.msi` must not catch it. Keep response buffering on.
+nginx and uwsgi must pass `GET /api/tfd/endpoint-agent/<part>/installer.msi` to Django. A static-file rule for `.msi` must not catch it. Keep response buffering on.
 
 ## The first-install address (Core 1.18.60, capability 1.2.0)
 
@@ -155,9 +157,9 @@ Every server now has its own first-install address:
 
 `<part>` is 32 random URL-safe characters (`A-Z a-z 0-9 _ -`). Core makes it the first time the publisher asks for it and keeps it in its own runtime configuration. It differs on every server. It is not a runtime setting: no settings route returns it, and Core never logs it or writes it to an audit row.
 
-The route does what the fixed route does (same checks, headers and two slots). The difference is one step after the slot is taken: Core reads the stored part and compares it with the one in the path in constant time. A wrong, short, long, non-ASCII or old part, or no stored part, gets the same empty `404` as "nothing is published". The anonymous route never writes. Until `publish_installer` or `installer_address` has run once on a server, the address answers `404`.
+The route is the only installer route. Before it takes a slot, Core checks that the part is 32 URL-safe characters (a wrong shape gets `404` with no store read), then reads the stored part and compares it with the one in the path in constant time. A wrong, short, long, non-ASCII or old part, or no stored part, gets the same empty `404` as "nothing is published". The anonymous route never writes. Until `publish_installer` or `installer_address` has run once on a server, the address answers `404`.
 
-The part is a per-server address, not a credential. The MSI it serves is the public signed installer and carries no secret. The part is in the URL path, so the web server's access log holds it.
+The part is a per-server address, not a credential. The MSI it serves is the public signed installer and carries no secret. The part is in the URL path, so nginx's access log still holds it. Core never writes it: the view logs reason codes only, and every `503` is answered so Django's request logger (`django.request`, which writes `Service Unavailable: <path>` into `django_debug.log`) writes nothing. As a second guard Core replaces the request path with `/api/tfd/endpoint-agent/<part>/installer.msi` before it answers.
 
 ### `installer_address(module_id)`
 
@@ -178,9 +180,9 @@ Returns `{outcome, url, reason}`. `outcome` is `ok`, `denied` or `unavailable`. 
 - One strict audit row is written in the same transaction as the change (action `modify`, module `core`, object type `agent-installer-address`, object id `endpoint-agent`; no before, no after, never the part). If the row fails, the new part is rolled back (`503`) and the old address still works.
 - The same write throttles as the runtime settings apply.
 
-### The fixed route is deprecated
+### The fixed route is removed (Core 1.18.61)
 
-`GET /api/tfd/endpoint-agent/installer.msi` keeps working, unchanged, until Endpoint Agent Management 0.1.9 is signed. Core removes it in the next patch after that.
+`GET /api/tfd/endpoint-agent/installer.msi` is gone. It answers `404` like any unknown path. The capability stays at 1.2.0, because every operation is kept and `installer_address()` was already the only way to the address. Endpoint Agent Management 0.1.9 does not use the fixed route. Version 0.1.8 and older built it and stop working: install 0.1.9 first, then copy the install commands again.
 
 ## Agent column on Core's own rows (Core 1.18.39)
 

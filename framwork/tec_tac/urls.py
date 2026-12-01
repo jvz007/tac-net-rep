@@ -130,7 +130,6 @@ urlpatterns = [
     path("console-sessions/activity/", ConsoleSessionActivityView.as_view(), name="tec-tac-console-sessions-activity"),
     path("console-sessions/sign-out/", ConsoleSessionSignOutView.as_view(), name="tec-tac-console-sessions-sign-out"),
     path("agent-downloads/<str:token>/", AgentDownloadView.as_view(), name="tec-tac-agent-download"),
-    path("endpoint-agent/installer.msi", InstallerDownloadView.as_view(), name="tec-tac-endpoint-agent-installer"),
     path("endpoint-agent/<str:part>/installer.msi", InstallerDownloadView.as_view(), name="tec-tac-endpoint-agent-installer-part"),
     path("system/installer-address/regenerate/", InstallerAddressRegenerateView.as_view(), name="tec-tac-installer-address-regenerate"),
     path("capabilities/", CapabilityListView.as_view(), name="tec-tac-capabilities"),

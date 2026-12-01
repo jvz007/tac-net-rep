@@ -10,19 +10,23 @@ link token is a key) and writes a strict audit row. What Core does not do: it ne
 never serves anything the module did not grant to that device.
 
 Core 1.18.39 (AD-74, capability 1.1.0): ONE public installer. The one publisher module (INSTALLER_PUBLISHERS) marks one file of its own as the
-current Endpoint Agent installer (``publish_installer``); Core serves exactly that file, without sign-in, at the fixed route
-GET /api/tfd/endpoint-agent/installer.msi (agent_download_views.InstallerDownloadView). The file carries no secret: the agent it installs
+current Endpoint Agent installer (``publish_installer``); Core serves exactly that file, without sign-in, at
+GET /api/tfd/endpoint-agent/<part>/installer.msi (agent_download_views.InstallerDownloadView; the fixed route without a part was removed in 1.18.61). The file carries no secret: the agent it installs
 cannot connect without its own token. Core never redirects.
 
 Core 1.18.40 (same capability version): the SHA-256 is computed once, at publish, and stored with the file's size and modified time
 (``mtime_ns``, migration 0047). A serve re-hashes only when the size or modified time differ from the published ones. The route has 2
-installer slots (INSTALLER_MAX_INFLIGHT), taken before the store is read, and answers 404 while the publisher module is disabled.
+installer slots (INSTALLER_MAX_INFLIGHT) and answers 404 while the publisher module is disabled. (Since 1.18.61 the slot is taken after the part is checked.)
 
 Core 1.18.60 (capability 1.2.0, additive): the first-install address carries a random part that differs on every server,
 GET /api/tfd/endpoint-agent/<part>/installer.msi. The part (32 URL-safe characters) is kept in TecTacRuntimeConfig.installer_address_part. Only the
 publisher paths (``publish_installer``, ``installer_address``) make it; the anonymous route never writes, so an empty part is a 404. A wrong part is
 the same 404 as nothing published. A superuser regenerates it (``regenerate_installer_part``); the old address stops at once. The part is never
-logged, audited or returned by Core's own routes. The fixed route stays, marked deprecated, until Endpoint Agent Management 0.1.9 is signed.
+logged, audited or returned by Core's own routes. 
+
+Core 1.18.61 (same capability version 1.2.0): the fixed route GET /api/tfd/endpoint-agent/installer.msi is REMOVED and answers 404 like any unknown path.
+The part is checked (shape, then constant-time compare) before an installer slot is taken, and every 503 on the route is answered so Django's request
+logger writes no path. installer_address() is the only way to the address.
 
 Secrets: the link token is returned once to the caller and is never logged, audited or kept in the clear (the cache holds its SHA-256).
 Every refusal carries a reason code only. No Django import at the top of this file.
@@ -63,7 +67,7 @@ SLOT_PREFIX = "tec-tac:agentdl:slot:"
 INFLIGHT_KEY = "tec-tac:agentdl:inflight"
 INSTALLER_INFLIGHT_KEY = "tec-tac:agentdl:installer-inflight"  # 1.18.39: its own counter, so an anonymous flood cannot starve device downloads
 INSTALLER_MAX_INFLIGHT = 2  # 1.18.40: below the smallest uwsgi worker count (6); a flood costs one cache increment once both are taken
-INSTALLER_ROUTE_PATH = "/api/tfd/endpoint-agent/installer.msi"
+INSTALLER_REMOVED_ROUTE_PATH = "/api/tfd/endpoint-agent/installer.msi"  # 1.18.61: removed; kept only to name it in the contract text
 INSTALLER_PART_ROUTE_PATH = "/api/tfd/endpoint-agent/<part>/installer.msi"  # 1.18.60
 INSTALLER_PART_PATTERN = re.compile(r"^[A-Za-z0-9_-]{32}$")  # secrets.token_urlsafe(24)
 INSTALLER_PART_BYTES = 24
@@ -798,8 +802,8 @@ def agent_downloads_contract_metadata() -> dict[str, Any]:
             "installer_address": "installer_address(module_id) -> {outcome: ok|denied|unavailable, url, reason}. Added in 1.2.0 (needs framework >=1.18.60). Returns https://<host>/api/tfd/endpoint-agent/<part>/installer.msi, where <part> is 32 random URL-safe characters that differ on every server and are made on first use. The host is the first Django ALLOWED_HOSTS entry (the host Tactical gives agents). Only a module in installer.publishers may call it; the caller is verified as for publish_installer. denied has url None. unavailable reasons: host_unavailable, store_unavailable. A superuser can regenerate the part (POST /api/tfd/system/installer-address/regenerate/); the old address then stops at once, so call this again to show the new one.",
         },
         "installer": {
-            "route": {"method": "GET", "path": INSTALLER_ROUTE_PATH, "authorization": "none: no sign-in, no code, no expiry", "deprecated": "Since 1.2.0 (Core 1.18.60). Kept unchanged until Endpoint Agent Management 0.1.9 is signed; removed in the next Core patch after that."},
-            "address_route": {"method": "GET", "path": INSTALLER_PART_ROUTE_PATH, "authorization": "none: no sign-in, no code, no expiry; the random part in the path is the per-server address, not a credential", "added_in": "1.2.0"},
+            "removed_route": {"method": "GET", "path": INSTALLER_REMOVED_ROUTE_PATH, "removed": "removed in 1.2.x by Core 1.18.61, answers 404 like any unknown path. Use installer_address() for the address."},
+            "address_route": {"method": "GET", "path": INSTALLER_PART_ROUTE_PATH, "authorization": "none: no sign-in, no code, no expiry; the random part in the path is the per-server address, not a credential", "added_in": "1.2.0", "note": "REMOVED in 1.18.61: the fixed route without a part. This is the only installer route."},
             "publishers": list(INSTALLER_PUBLISHERS),
             "limits": {"file_bytes": MAX_FILE_BYTES, "downloads_in_flight": MAX_INFLIGHT, "installer_in_flight": INSTALLER_MAX_INFLIGHT, "version_chars": INSTALLER_VERSION_MAX},
             "verification": "Core computes the SHA-256 once, at publish, and stores it with the file size and modified time. At every serve it re-checks the path and the descriptor it sends, and recomputes the SHA-256 only when the size or modified time differ from the published ones. Any mismatch, missing file, symlink, module that is disabled or module no longer installed answers 404 with an empty body. Never a redirect.",
@@ -811,7 +815,7 @@ def agent_downloads_contract_metadata() -> dict[str, Any]:
         "audit": "Strict Core rows (module core, provenance agent-downloads): custom:agent-download-granted before a link is returned, custom:agent-download-served before the first byte (the download started; it does not say it finished). Non-strict: custom:agent-download-revoked and custom:agent-download-refused (identity refusals only). Never the link token, the link or the full path.",
         "errors": {"200": "the raw file", "401": "identity refused", "403": "plain-text connection", "404": "unknown, expired or other device's link, or a changed file", "429": "too many failed checks (Retry-After 60)", "503": "busy or a server fault (Retry-After 30)"},
         "core_does_not": "Core does not know what the file means, keep a copy, redirect, resume or serve ranges, or choose which file a device gets.",
-        "added_in": "1.0.0 (Core 1.18.37). Needs framework >=1.18.37. 1.1.0 (Core 1.18.39) adds publish_installer, unpublish_installer and the public installer route; needs framework >=1.18.39. Additive: nothing existing changed. Core 1.18.40 keeps 1.1.0: hash once at publish, 2 installer slots, no serve while the publisher is disabled. 1.2.0 (Core 1.18.60) adds installer_address, the per-server route /api/tfd/endpoint-agent/<part>/installer.msi and the url key on the publish result; needs framework >=1.18.60. Additive: the fixed route and every earlier result key are unchanged.",
+        "added_in": "1.0.0 (Core 1.18.37). Needs framework >=1.18.37. 1.1.0 (Core 1.18.39) adds publish_installer, unpublish_installer and the public installer route; needs framework >=1.18.39. Additive: nothing existing changed. Core 1.18.40 keeps 1.1.0: hash once at publish, 2 installer slots, no serve while the publisher is disabled. 1.2.0 (Core 1.18.60) adds installer_address, the per-server route /api/tfd/endpoint-agent/<part>/installer.msi and the url key on the publish result; needs framework >=1.18.60. Additive: every earlier result key is unchanged. REMOVED in Core 1.18.61 (version stays 1.2.0, every operation is kept): the fixed route /api/tfd/endpoint-agent/installer.msi; installer_address() is the only way to the address.",
     }
 
 
