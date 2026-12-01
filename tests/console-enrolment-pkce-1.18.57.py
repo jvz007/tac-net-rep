@@ -53,7 +53,7 @@ for key in ("max_length", "null", "blank", "unique", "default"):
 must(ast.unparse(kwarg(field, "max_length")) == "43" and ast.unparse(kwarg(field, "default")) == "''" and ast.unparse(kwarg(field, "blank")) == "True", "43 characters, blank, empty default")
 must(kwarg(field, "null") is None, "not nullable")
 must('("tec_tac", "0050_console_sessions")' in migration_source and migration_source.count("dependencies = [") == 1, "0051 depends on 0050 only")
-must(len(list((APP / "migrations").glob("0051_*.py"))) == 1 and len(list((APP / "migrations").glob("0052_*.py"))) == 1 and not list((APP / "migrations").glob("0053_*.py")), "0051 is the migration of this release (0052 is 1.18.58's)")
+must(len(list((APP / "migrations").glob("0051_*.py"))) == 1 and len(list((APP / "migrations").glob("0052_*.py"))) == 1 and len(list((APP / "migrations").glob("0053_*.py"))) == 1, "0051 is the migration of this release (0052 is 1.18.58's, 0053 is 1.18.60's)")
 must(b"\r" not in migration_path.read_bytes(), "LF like 0050")
 
 cc_source = (APP / "console_certificates.py").read_text(encoding="utf-8")

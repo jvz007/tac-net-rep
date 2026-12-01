@@ -38,7 +38,7 @@ kw = {k.arg: ast.unparse(k.value) for k in adds[0].keywords}
 must(kw["model_name"] == "'tectacruntimeconfig'" and kw["name"] == "'console_ui_url'", kw)
 must(kw["field"] == "models.CharField(blank=True, default='', max_length=300)", kw["field"])
 must('("tec_tac", "0051_console_enrolment_pkce")' in source and source.count("dependencies = [") == 1, "0052 depends on 0051 only")
-must(len(list((APP / "migrations").glob("0052_*.py"))) == 1 and not list((APP / "migrations").glob("0053_*.py")), "0052 is the only new migration")
+must(len(list((APP / "migrations").glob("0052_*.py"))) == 1 and len(list((APP / "migrations").glob("0053_*.py"))) == 1, "0052 is the only 0052 (0053 is 1.18.60's)")
 must(b"\r" not in migration_path.read_bytes(), "LF like 0051")
 must(source.startswith("from django.db import migrations, models"), "the shape of its neighbours")
 for forbidden in ("check", "delete", "save", "clean"):

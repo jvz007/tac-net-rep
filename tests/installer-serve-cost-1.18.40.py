@@ -569,7 +569,7 @@ for name in ("framwork/tec_tac/models.py", "framwork/tec_tac/contracts.py"):
 # metadata and docs
 meta = ad.agent_downloads_contract_metadata()
 json.dumps(meta)
-must(meta["version"] == "1.1.0" and meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer"], "capability version and operations unchanged")
+must(meta["version"] == "1.2.0" and meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address"], "capability version and operations (1.2.0 since Core 1.18.60 adds installer_address; the four earlier ones unchanged)")
 must(meta["installer"]["limits"]["installer_in_flight"] == 2 and meta["installer"]["limits"]["downloads_in_flight"] == 8, "limits")
 must("both installer slots are busy" in meta["installer"]["errors"]["503"] and "disabled" in meta["installer"]["errors"]["404"], "error text")
 must("only when the size or modified time differ" in meta["installer"]["verification"], "verification text")

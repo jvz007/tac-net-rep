@@ -320,7 +320,7 @@ Access events are Core-internal and not registered as a capability (Core 1.18.51
 
 ## Core agent downloads
 
-`core.agent_downloads` 1.0.0 (framework >=1.18.37) hands one file a verified module owns to one device over HTTPS: `grant_download` and `revoke_download`. Any enabled extension may use it for its own files only (Core verifies the caller). The device proves itself with its agent token and agent id. Since 1.1.0 (framework >=1.18.39, additive) Endpoint Agent Management alone may also `publish_installer` and `unpublish_installer`: one public `.msi` at `GET /api/tfd/endpoint-agent/installer.msi`, served without sign-in and re-hashed at every download. See `docs/agent-downloads.md`.
+`core.agent_downloads` 1.0.0 (framework >=1.18.37) hands one file a verified module owns to one device over HTTPS: `grant_download` and `revoke_download`. Any enabled extension may use it for its own files only (Core verifies the caller). The device proves itself with its agent token and agent id. Since 1.1.0 (framework >=1.18.39, additive) Endpoint Agent Management alone may also `publish_installer` and `unpublish_installer`: one public `.msi` at `GET /api/tfd/endpoint-agent/installer.msi`, served without sign-in and re-hashed at every download. Since 1.2.0 (framework >=1.18.60, additive) the publisher also gets `installer_address()`, a different first-install address on every server (`/api/tfd/endpoint-agent/<part>/installer.msi`, 32 random characters), and `publish_installer`'s ok result carries it as `url`; a superuser regenerates it. The fixed route is deprecated until Endpoint Agent Management 0.1.9 is signed. See `docs/agent-downloads.md`.
 
 ## Core sandbox
 

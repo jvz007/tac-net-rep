@@ -236,8 +236,8 @@ def fetch(**kw):
 # ------------------------------------------------------------------------------------------------ capability version and operations
 meta = ad.agent_downloads_contract_metadata()
 json.dumps(meta)
-must(ad.CAPABILITY_VERSION == "1.1.0" and meta["version"] == "1.1.0", "capability version is 1.1.0")
-must(meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer"], "four operations, the 1.0.0 ones first and unchanged")
+must(ad.CAPABILITY_VERSION == "1.2.0" and meta["version"] == "1.2.0", "capability version is 1.2.0 (1.1.0 in Core 1.18.39; 1.2.0 since Core 1.18.60)")
+must(meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address"], "the four 1.0.0 and 1.1.0 operations first and unchanged, then installer_address (1.2.0)")
 must(meta["requires_framework"] == ">=1.18.37", "the top level requirement stays for the old operations")
 for name in ("grant_download", "revoke_download"):
     must(meta["operation_versions"][name] == {"added_in": "1.0.0", "requires_framework": ">=1.18.37"}, f"{name} version info")
@@ -321,7 +321,7 @@ PLUGINS[:] = [EAM, HALO]
 # ------------------------------------------------------------------------------------------------ publish: success and the audit row
 reset()
 result = publish()
-must(result == {"outcome": "ok", "reason": None}, f"publish ok: {result}")
+must(result == {"outcome": "ok", "reason": None, "url": None}, f"publish ok (1.18.60: carries url; None here because this harness has no runtime configuration model): {result}")
 must(STORE["endpoint-agent"]["module_id"] == MODULE and STORE["endpoint-agent"]["path"] == MSI and STORE["endpoint-agent"]["sha256"] == SHA, "the store holds module, path and hash")
 must(STORE["endpoint-agent"]["size"] == len(MSI_BYTES) and STORE["endpoint-agent"]["version"] == VERSION, "the store holds size and version")
 must(ATOMIC_COUNT[0] == 1, "store and row run inside one transaction")

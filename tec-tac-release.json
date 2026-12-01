@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "component": "framework",
-  "version": "1.18.59",
+  "version": "1.18.60",
   "publisher_id": "tech_flow_dynamics-dev",
   "key_id": "tech-key-dev-1025",
   "algorithm": "Ed25519",
@@ -37,14 +37,14 @@
       "sha256": "3f24fddff54cfb23b4972461716c0ede37a3bd69397e1b4f7c1c6ab283ad03b3"
     },
     {
-      "path": "RELEASE_NOTES_1.18.59.md",
-      "size": 6709,
-      "sha256": "beb070e08b07a69ede25a5717906b8e3244ca41bf4961236fb7c62d7d2d51f38"
+      "path": "RELEASE_NOTES_1.18.60.md",
+      "size": 11516,
+      "sha256": "b1f0a26c2ea49cbfcc0f99f6a64f90cda219033fcb13c1a285a30fe4b29061e2"
     },
     {
       "path": "VERSION",
       "size": 7,
-      "sha256": "0b2184e3b88c84a0a17bcc5bae679a2ee7a6fe35fa19663cfbaa9569dde8d801"
+      "sha256": "13c3e4f2e06b6ed6727cbfc932d9b842d8335998a16787cae2115c7be7986a08"
     },
     {
       "path": "bootstrap-modules/.gitkeep",
@@ -73,8 +73,8 @@
     },
     {
       "path": "docs/agent-downloads.md",
-      "size": 11096,
-      "sha256": "1846dc59a8470e6ecb460494031a1499a0af5c11395b6fc7defafa25cca569ce"
+      "size": 14590,
+      "sha256": "8584f89b299019c3271391d278fbf50ba83dbc63201bc775a12851684dc19c9d"
     },
     {
       "path": "docs/api-keys.md",
@@ -88,8 +88,8 @@
     },
     {
       "path": "docs/capabilities.md",
-      "size": 22370,
-      "sha256": "59537d12a45480df6e5dd1f692a8ade213cc3984d0da8e377b7733ec58454b2a"
+      "size": 22747,
+      "sha256": "01ff77bbe7f11be700763db6a5493c375eb0c9dd62b8b89e29a6b7307b021148"
     },
     {
       "path": "docs/client-address.md",
@@ -2022,6 +2022,11 @@
       "sha256": "ad6cef85e83387d6f06a6885361a0f661803540f134058e014eb14ce0845abc7"
     },
     {
+      "path": "docs/releases/RELEASE_NOTES_1.18.59.md",
+      "size": 6709,
+      "sha256": "beb070e08b07a69ede25a5717906b8e3244ca41bf4961236fb7c62d7d2d51f38"
+    },
+    {
       "path": "docs/releases/RELEASE_NOTES_1.18.6.md",
       "size": 7025,
       "sha256": "daa5fb5c32518a08e6b4ad763b21024780b5cee6765f6433a57e2280c88d71cc"
@@ -2433,13 +2438,13 @@
     },
     {
       "path": "framwork/tec_tac/agent_download_views.py",
-      "size": 10068,
-      "sha256": "c594392c5503c81296c3d619aa279cb8dda41141139ffcc808c172089c81758c"
+      "size": 10976,
+      "sha256": "5b6626f561865b213c62ab3f7113e6656f54dafa4e258f36065c2e8213e53bcb"
     },
     {
       "path": "framwork/tec_tac/agent_downloads.py",
-      "size": 38123,
-      "sha256": "57ea76c0c02e4a0639c017dbb58442cce0627346f7c2b40586b2be38eeed5113"
+      "size": 46573,
+      "sha256": "1a9a3a19e671ff487f4111e757ff92e24352a4a00aec17a6dee834beb9f3fa3b"
     },
     {
       "path": "framwork/tec_tac/apps.py",
@@ -2518,8 +2523,8 @@
     },
     {
       "path": "framwork/tec_tac/contracts.py",
-      "size": 587739,
-      "sha256": "a2c1b5a89cd8334ec31e3eb152935fb996a0e1695a1a7be3e0bc68763eea08d8"
+      "size": 594136,
+      "sha256": "e0b7167667dfbd41cf7540fa8c731b57152381073b00b486d3df8f3dad649511"
     },
     {
       "path": "framwork/tec_tac/dashboard_views.py",
@@ -2590,6 +2595,11 @@
       "path": "framwork/tec_tac/housekeeping_views.py",
       "size": 1272,
       "sha256": "0513ca35206f22fdbb359dd17ef3ece33f050fd08c3698ba9b895f9600a1903d"
+    },
+    {
+      "path": "framwork/tec_tac/installer_address_views.py",
+      "size": 2078,
+      "sha256": "6c8d74076bf63580c4fe2e5204a60adb7582bdf4e16b04b30e277e1f459a5fb7"
     },
     {
       "path": "framwork/tec_tac/lazy_patterns.py",
@@ -2927,14 +2937,19 @@
       "sha256": "dce781426cc5fde8c99e47637658bdb611da1b0910b497fc22afc46570d74019"
     },
     {
+      "path": "framwork/tec_tac/migrations/0053_installer_address_part.py",
+      "size": 966,
+      "sha256": "4307f6249f714a5f87d73cb85a7d8c2a96421ee047432d71d500079fbc24cb39"
+    },
+    {
       "path": "framwork/tec_tac/migrations/__init__.py",
       "size": 0,
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "path": "framwork/tec_tac/models.py",
-      "size": 52542,
-      "sha256": "ea973e35d88fe9e35007848af3e6fa20bef555d95bbe9112b45bf879efb16818"
+      "size": 52937,
+      "sha256": "f98759e8f63e2ddbc03b1ba39c9662547ce2027a0378f1244ad7d291e4e8c3d1"
     },
     {
       "path": "framwork/tec_tac/module_allowed_views.py",
@@ -3378,8 +3393,8 @@
     },
     {
       "path": "framwork/tec_tac/urls.py",
-      "size": 22949,
-      "sha256": "fd9eb557e8c36918e9e15a257eb602fd1fbb95a8dc35afda1c0da4c26a9a1016"
+      "size": 23286,
+      "sha256": "4430b2dfe8de846c223a9fd6467a9d47a4886101e5d1e68091a20088f23f6783"
     },
     {
       "path": "framwork/tec_tac/views.py",
@@ -3584,7 +3599,7 @@
     {
       "path": "tec_tac_package.json",
       "size": 77,
-      "sha256": "8e52abcf4c1672aa519d896956059bffda1e572d83fe1a0536196a1a8fc7f046"
+      "sha256": "56d36777c3b7b92749ce7c58ac60d15597d77dd5b68598eee4e7f4967e45713e"
     },
     {
       "path": "templates/plugin/extension/tec_tac.json",
@@ -3663,8 +3678,8 @@
     },
     {
       "path": "tests/agent-downloads-1.18.37.py",
-      "size": 29258,
-      "sha256": "ba0db2fb21bd0f28b6d758c9a9ec3083b84ade58faea8d295d40759e73678793"
+      "size": 29330,
+      "sha256": "279453899de392a20445a86a1c1bb98bab91fcfa2e450e8ad47e0492babb5280"
     },
     {
       "path": "tests/agent-downloads-fixes-1.18.38.py",
@@ -3983,8 +3998,8 @@
     },
     {
       "path": "tests/console-enrolment-pkce-1.18.57.py",
-      "size": 15384,
-      "sha256": "68cfe1cd55145c70bfd1af77215be90c9a1991455a020d64184cba42ffa3c126"
+      "size": 15409,
+      "sha256": "68b18596e441de9048bb930ed987d814a249e043cce3b87519bb5471dbd4be88"
     },
     {
       "path": "tests/console-sessions-authenticate-account-1.18.57.py",
@@ -4043,8 +4058,8 @@
     },
     {
       "path": "tests/console-ui-url-setting-1.18.58.py",
-      "size": 12827,
-      "sha256": "8cc3320c45112b0f8b22bb36fc6f757575479aa3ff8ee240fc076e9c0e19a2ec"
+      "size": 12844,
+      "sha256": "b033a4f8396bf11a406da9aa85ef5a746e19a6ef4416af976b91b9fc3cae68a8"
     },
     {
       "path": "tests/console_certificates_harness.py",
@@ -4323,8 +4338,8 @@
     },
     {
       "path": "tests/endpoint-agent-installer-1.18.39.py",
-      "size": 31645,
-      "sha256": "32b4d74f14c58b277e92aac910ff85e28a9bb4ab26aa0f4ba81c024600ec258b"
+      "size": 31855,
+      "sha256": "d562a76dae892d821cf0e68c2a171a66c64d6f3a545b556b54fda943cd5b25c8"
     },
     {
       "path": "tests/endpoint-transport-burst-1.17.92.py",
@@ -4632,6 +4647,11 @@
       "sha256": "788757931485b92fb0d9c4099eb24778a5bbe2abbe04356e57e2e40e9c7ce5f1"
     },
     {
+      "path": "tests/installer-address-1.18.60.py",
+      "size": 31842,
+      "sha256": "b5e7845f5dcc914a6342260343be877e021e8b505072fa6518194bc96744e0b5"
+    },
+    {
       "path": "tests/installer-cryptography-preflight.sh",
       "size": 1903,
       "sha256": "3e3d7fa73d04d856d642ab728f97ff6b664c0dc2331fe8a8a3e53b6e95358d72"
@@ -4658,8 +4678,8 @@
     },
     {
       "path": "tests/installer-serve-cost-1.18.40.py",
-      "size": 22972,
-      "sha256": "6554ae6f7c3bf6db472c7f291dad11a19009c2481f06b28c8211d959dcf0131b"
+      "size": 23066,
+      "sha256": "62fdf0ef45371e651117d03d9ad3356a983184823d61d262bebccabc5a0b498f"
     },
     {
       "path": "tests/installer-verify-masked-1.17.97.py",
@@ -5295,6 +5315,11 @@
       "path": "tests/legacy/version-1.18.58.py",
       "size": 7863,
       "sha256": "3f7ce3d1f1cead504885e9c36482a38d9fe5b5d1f431bf93c312c075f4fe8f94"
+    },
+    {
+      "path": "tests/legacy/version-1.18.59.py",
+      "size": 5711,
+      "sha256": "1421d1106579d3451b655d902d8d943ac906a362cb555cd44cf8c439200a99c8"
     },
     {
       "path": "tests/legacy/version-1.18.6.py",
@@ -6133,8 +6158,8 @@
     },
     {
       "path": "tests/release-integrity.sh",
-      "size": 5532,
-      "sha256": "dc123946a26512e41e68e75de3b03c1c8930a1de937d956abea569d80648359e"
+      "size": 5585,
+      "sha256": "b24128e97bedbd6c11055ec58d90e3fe52bd723745899aa313eeb1d8f6b72e48"
     },
     {
       "path": "tests/replacement-registration-statement-1.17.68.py",
@@ -8532,9 +8557,9 @@
       "sha256": "9fc70da5923a2808e009896ff1fce0abb1ae507e847cf28b05faea1575d30714"
     },
     {
-      "path": "tests/version-1.18.59.py",
-      "size": 5711,
-      "sha256": "1421d1106579d3451b655d902d8d943ac906a362cb555cd44cf8c439200a99c8"
+      "path": "tests/version-1.18.60.py",
+      "size": 6012,
+      "sha256": "7e99c94e135d97450f6084f2e3ac131538dabec7df4d89568a919e4e0c4e9003"
     },
     {
       "path": "tests/version-rebuild-ordering.py",

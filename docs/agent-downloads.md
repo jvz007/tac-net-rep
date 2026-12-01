@@ -1,4 +1,4 @@
-# Agent downloads (Core 1.18.37, public installer in 1.18.39)
+# Agent downloads (Core 1.18.37, public installer in 1.18.39, per-server address in 1.18.60)
 
 Core 1.18.37 lets a module hand one of its own files, such as an agent installer, to one device. The capability is `core.agent_downloads` 1.0.0. It needs framework >=1.18.37. It is additive: nothing existing changed.
 
@@ -143,7 +143,44 @@ An anonymous download writes no row. The per-address rate limit and buffering fo
 
 ### Web server
 
-nginx and uwsgi must pass `GET /api/tfd/endpoint-agent/installer.msi` to Django. A static-file rule for `.msi` must not catch it. Keep response buffering on.
+nginx and uwsgi must pass `GET /api/tfd/endpoint-agent/installer.msi` and `GET /api/tfd/endpoint-agent/<part>/installer.msi` to Django. A static-file rule for `.msi` must not catch it. Keep response buffering on.
+
+## The first-install address (Core 1.18.60, capability 1.2.0)
+
+Capability `core.agent_downloads` moves to 1.2.0 (framework >=1.18.60). It is additive: nothing that worked before changes.
+
+Every server now has its own first-install address:
+
+`GET https://<host>/api/tfd/endpoint-agent/<part>/installer.msi`
+
+`<part>` is 32 random URL-safe characters (`A-Z a-z 0-9 _ -`). Core makes it the first time the publisher asks for it and keeps it in its own runtime configuration. It differs on every server. It is not a runtime setting: no settings route returns it, and Core never logs it or writes it to an audit row.
+
+The route does what the fixed route does (same checks, headers and two slots). The difference is one step after the slot is taken: Core reads the stored part and compares it with the one in the path in constant time. A wrong, short, long, non-ASCII or old part, or no stored part, gets the same empty `404` as "nothing is published". The anonymous route never writes. Until `publish_installer` or `installer_address` has run once on a server, the address answers `404`.
+
+The part is a per-server address, not a credential. The MSI it serves is the public signed installer and carries no secret. The part is in the URL path, so the web server's access log holds it.
+
+### `installer_address(module_id)`
+
+Returns `{outcome, url, reason}`. `outcome` is `ok`, `denied` or `unavailable`. Same caller rule as `publish_installer`: only the publisher, and `module_id` must equal the verified caller. Core itself, an unverifiable caller, a mismatch and every other module get `denied` with `url` None.
+
+`ok` gives `https://<host>/api/tfd/endpoint-agent/<part>/installer.msi`. The host is the first Django `ALLOWED_HOSTS` entry, the host Tactical gives agents. `unavailable` reasons: `host_unavailable` (`ALLOWED_HOSTS` is empty or a wildcard), `store_unavailable`. Needs framework >=1.18.60. Sync: call it from a Celery task or a request thread.
+
+`publish_installer`'s `ok` result now also carries `url` (the same value). It is None when the host or the store is unavailable, and it never fails the publish. The `denied`, `invalid` and `unavailable` results are unchanged.
+
+### Regenerate (superuser only)
+
+`POST /api/tfd/system/installer-address/regenerate/` with the body `{"confirm": true}`.
+
+- Only an effective superuser. Anyone else gets `403` and one best-effort `deny` row (object type `agent-installer-address`, object id `installer_address`, reason `superuser_required`, never a value).
+- A body without `"confirm": true` gets `400` and nothing changes.
+- A superuser gets `200` with `{"regenerated": true}`. The part is never returned: the module shows the new address through `installer_address()`.
+- The old address stops at once, because the route reads the stored part on every request. Install commands already copied stop working.
+- One strict audit row is written in the same transaction as the change (action `modify`, module `core`, object type `agent-installer-address`, object id `endpoint-agent`; no before, no after, never the part). If the row fails, the new part is rolled back (`503`) and the old address still works.
+- The same write throttles as the runtime settings apply.
+
+### The fixed route is deprecated
+
+`GET /api/tfd/endpoint-agent/installer.msi` keeps working, unchanged, until Endpoint Agent Management 0.1.9 is signed. Core removes it in the next patch after that.
 
 ## Agent column on Core's own rows (Core 1.18.39)
 

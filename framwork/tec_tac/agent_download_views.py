@@ -1,6 +1,8 @@
 """GET /api/tfd/agent-downloads/<token>/ (Core 1.18.37, capability core.agent_downloads 1.0.0) and, since Core 1.18.39 (capability 1.1.0,
 AD-74), GET /api/tfd/endpoint-agent/installer.msi: the one public Endpoint Agent installer, with no sign-in (InstallerDownloadView, at the
-end of this file).
+end of this file). Since Core 1.18.60 (capability 1.2.0) the same view also serves GET /api/tfd/endpoint-agent/<part>/installer.msi, where
+<part> is the random part of this server (agent_downloads.get_installer_part); the fixed route is deprecated and stays until Endpoint Agent
+Management 0.1.9 is signed.
 
 Serves the one file a verified module granted to the one device that asks. The device proves who it is with the same headers as the
 endpoint websocket (Authorization: Token <Tactical agent token>, X-Agent-Id), checked by the same code (AD-54 E5) and counted by the same
@@ -154,7 +156,7 @@ class InstallerDownloadView(APIView):
     throttle_classes = []
     http_method_names = ["get"]
 
-    def get(self, request):
+    def get(self, request, part=None):
         if et.forwarded_plaintext(_scope(request)):
             return _empty(403)
         try:
@@ -167,6 +169,18 @@ class InstallerDownloadView(APIView):
         def release():
             ad.release_slot(ad.INSTALLER_INFLIGHT_KEY)
 
+        if part is not None:
+            # 1.18.60: the per-server address. One read, a constant-time compare, and the same empty 404 as nothing published. Never writes.
+            try:
+                stored = ad.get_installer_part()
+            except Exception:
+                logger.warning("Agent installer address store unavailable.")
+                release()
+                return _empty(503, 30)
+            same = hmac.compare_digest(str(part).encode("utf-8", "replace"), stored.encode("utf-8"))
+            if not same or not stored:
+                release()
+                return _empty(404)
         try:
             row = ad.load_installer()
         except Exception:

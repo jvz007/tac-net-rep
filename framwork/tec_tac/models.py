@@ -215,6 +215,9 @@ class TecTacRuntimeConfig(models.Model):
     # The https address of the Tec-Tac web page the Engineer Console opens for its sign-in (1.18.58), always ending /tec-tac/. Empty means unset:
     # Core then reads the single https origin in Tactical's CORS settings (console_certificates.console_ui_url). Never from a request.
     console_ui_url = models.CharField(max_length=300, blank=True, default="")
+    # The random part of the first-install address of the Endpoint Agent installer (1.18.60), /api/tfd/endpoint-agent/<part>/installer.msi. Empty means
+    # none made yet. Written only by agent_downloads (publish, installer_address, regenerate). Never a runtime setting, never logged, audited or returned.
+    installer_address_part = models.CharField(max_length=64, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="tec_tac_runtime_config_updates")
 
