@@ -129,6 +129,8 @@ The state stays `unknown` (`basis` null) when the head VERSION cannot be read (n
 
 A downgrade has three limits, for every package however it arrives (list, stable release or offline upload). It is refused when it is below the highest minimum an installed module needs (`requires.framework` or `requires.ui`), when a Core build lacks a migration this server already applied (restore the server backup instead), or when a Core build is outside the installed UI's `requires.tec-tac-framework` range (downgrade the UI first). Anything Core cannot read counts as a refusal.
 
+A Core package can also name the oldest module version it works with, as `requires.modules` in `tec_tac_package.json`, for example `{"endpoint-agent-management": ">=0.1.9"}` (Core 1.18.62). This applies to every Core package, whatever the operation, not only a downgrade. The preview refuses the package when an installed module is older, with a plain sentence such as "Core 1.18.62 needs Endpoint Agent Management 0.1.9 or newer; this server has 0.1.8. Update that module first.", and lists the module in `compatibility` as `modules.<id>`. A module that is not installed never blocks. A malformed value, or an installed module whose `tec_tac.json` cannot be read, refuses too. Older Cores ignore the key. The diagnostics check `core.modules.minimum` gives the same warning for a server that already runs the Core.
+
 ## Python
 
 `tec_tac.runtime_settings.get_update_source(component)` returns `{type, ref}`. It never raises. A missing or invalid stored value reads as the default.

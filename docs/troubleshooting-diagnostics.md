@@ -38,6 +38,15 @@ Limit: the UI sync check cannot prove the published bytes match the signed UI re
 
 If either check raises an unexpected error (for example an unreadable path or odd text from `systemctl`), the report still answers with every other check, and that check shows `unknown` with the error class name (1.18.10). `unknown` counts as a warning in the overall result.
 
+## Single sign-on address and module minimums (1.18.62)
+
+| Check id | What it tests | What a warning means |
+|---|---|---|
+| `core.sso.ui_origin` (runtime) | The address the Tec-Tac UI is served from is one of Tactical's CSRF-trusted origins. The address comes from your own request (Origin, then Referer), then from the Console web address setting. Tactical trusts `CORS_ORIGIN_WHITELIST[0]` and its own API address. | "SSO sign-in will fail: put <address> first in `CORS_ORIGIN_WHITELIST` in `local_settings.py` and restart Tactical." Core never edits that file. Tactical keeps one trusted frontend, so Tactical's own web UI sign-in follows whichever address is first. `unknown` means Core could not tell the address or read Tactical's settings. See `docs/sso-origin.md`. |
+| `core.modules.minimum` (modules) | Every installed module meets the minimum module versions this Core names in `requires.modules` of its `tec_tac_package.json`. | The summary names the module, the version this Core needs and the version installed. Update that module. A module that is not installed is fine. |
+
+The same SSO answer is at `GET /api/tfd/access/sso-origin/` for anyone who may list accounts.
+
 ## Module repository (1.17.99)
 
 - **`repository_retired` on the Online catalogue.** The repository answered HTTP 401, 403, 404 or 410. Its old releases are not offered. Upload the signed `.zip`, `.zip.sig` and `.release.json` on Settings → Modules. See `docs/module-repositories.md`.

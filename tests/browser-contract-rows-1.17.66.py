@@ -25,7 +25,7 @@ def must(cond, msg=""):
 tree = ast.parse((APP / "contracts.py").read_text(encoding="utf-8"))
 rows = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "BROWSER_CONTRACTS")
 row = next(r for r in rows if r["id"] == "ui.authenticated.components")
-must(row["operations"] == ["SearchSelect", "TagEditor", "DataTable", "FormRow", "EditorWindow", "Stepper", "FilterEditor"], row["operations"])
+must(row["operations"] == ["SearchSelect", "TagEditor", "DataTable", "FormRow", "EditorWindow", "Stepper", "FilterEditor", "FormSaveBar"], row["operations"])
 must(row["docs"] == "tec-tac-ui/docs/module-components.md" and row["audience"] == "module/browser" and row["phase"] == "authenticated", row)
 print("       the operations, docs path, audience and phase of the row are unchanged")
 

@@ -873,6 +873,69 @@ def _module_floors(component: str) -> list[tuple[str, str, str]]:
     return floors
 
 
+# ---------------------------------------------------------------- module minimums (1.18.62)
+_MODULE_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+_BAD_MODULE_REQUIREMENTS = "The package's module requirements are not a list of module ids and version ranges, so it is refused."
+
+
+def _floor_words(constraint: str) -> str:
+    """'>=0.1.9' reads '0.1.9 or newer'; any other range reads 'version <range>'."""
+    match = re.fullmatch(r">=\s*([^\s,<>=]+)", constraint.strip())
+    if match:
+        return f"{match.group(1)} or newer"
+    return f"version {constraint.strip()}"
+
+
+def module_minimum_rows(requires_modules) -> list[dict]:
+    """One row per installed module a package names in ``requires.modules``: {id, name, installed, requires, ok}.
+
+    ``requires.modules`` is {module id: range}, for example {"endpoint-agent-management": ">=0.1.9"}. A module that is not installed
+    gives no row: the minimum protects a server that has the module. Raises SystemUpdateError with a plain sentence when the value is
+    malformed or an installed module's tec_tac.json cannot be read (the caller refuses, as the downgrade limits do). Read-only."""
+    if requires_modules is None:
+        return []
+    if not isinstance(requires_modules, dict):
+        raise SystemUpdateError(_BAD_MODULE_REQUIREMENTS)
+    wanted: dict[str, str] = {}
+    for module_id, constraint in requires_modules.items():
+        if not isinstance(module_id, str) or not _MODULE_ID.fullmatch(module_id) or not isinstance(constraint, str) or not constraint.strip():
+            raise SystemUpdateError(_BAD_MODULE_REQUIREMENTS)
+        wanted[module_id] = constraint.strip()
+    if not wanted:
+        return []
+    root = _extensions_root()
+    rows: list[dict] = []
+    for module_id, constraint in sorted(wanted.items()):
+        manifest = root / module_id / "tec_tac.json"
+        if not manifest.is_file():
+            continue
+        try:
+            payload = json.loads(manifest.read_text(encoding="utf-8"))
+            installed = payload.get("version") if isinstance(payload, dict) else None
+            name = payload.get("name") if isinstance(payload, dict) else None
+            if not isinstance(installed, str) or not installed.strip():
+                raise ValueError("no version")
+        except (OSError, UnicodeDecodeError, ValueError, AttributeError) as exc:
+            raise SystemUpdateError(f"The installed version of module {module_id} could not be read, so the package is refused.") from exc
+        rows.append({
+            "id": module_id,
+            "name": name.strip() if isinstance(name, str) and name.strip() else module_id,
+            "installed": installed.strip(),
+            "requires": constraint,
+            "ok": _satisfies_all(installed.strip(), constraint),
+        })
+    return rows
+
+
+def module_minimum_sentence(row: dict, *, core_version: str) -> str:
+    return f"Core {core_version} needs {row['name']} {_floor_words(row['requires'])}; this server has {row['installed']}. Update that module first."
+
+
+def module_minimum_problems(requires_modules, *, core_version: str) -> list[str]:
+    """Plain sentences, one per installed module below the minimum a Core package names. Raises SystemUpdateError (see module_minimum_rows)."""
+    return [module_minimum_sentence(row, core_version=core_version) for row in module_minimum_rows(requires_modules) if not row["ok"]]
+
+
 def _installed_ui_requirement() -> tuple[str | None, str | None]:
     """(the installed UI's ``requires.tec-tac-framework`` range, a problem sentence): at most one is set."""
     path = _component_root("ui") / "tec_tac_package.json"
@@ -1022,6 +1085,20 @@ def inspect_archive(archive: Path, *, source: dict | None = None, release_manife
             if not ok:
                 installable = False
                 block_reason = f"Requires Tec-Tac Framework {fw_constraint}; installed {fw_version or 'none'}."
+    if installable and component == "framework" and isinstance(requires, dict) and "modules" in requires:
+        # 1.18.62: a Core package can name the oldest module version it works with; a module that is not installed never blocks.
+        try:
+            module_rows = module_minimum_rows(requires["modules"])
+        except SystemUpdateError as exc:
+            installable = False
+            block_reason = str(exc)
+        else:
+            for row in module_rows:
+                compatibility[f"modules.{row['id']}"] = {"installed": row["installed"], "requires": row["requires"], "ok": row["ok"]}
+            below = [module_minimum_sentence(row, core_version=version) for row in module_rows if not row["ok"]]
+            if below:
+                installable = False
+                block_reason = " ".join(below)
     if installable and operation == "downgrade":
         # 1.18.43 (AD-77): the three downgrade limits apply to every downgrade, whichever way the older package arrived.
         limit = downgrade_problem(component, version, package_migrations=package_migrations)

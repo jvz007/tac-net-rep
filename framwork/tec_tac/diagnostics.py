@@ -409,6 +409,55 @@ def _secret_key_access_check() -> dict:
         return _could_not_run("core.secret_store.service-access", "Services can read the secret store key", exc)
 
 
+def _sso_origin_check(request=None) -> dict:
+    """1.18.62: a warning when the address the Tec-Tac UI is served from is not one of Tactical's CSRF-trusted origins (single sign-on
+    would fail). Read-only; with no request it reads the console_ui_url() source or reports unknown."""
+    try:
+        from .sso_origin import sso_origin_status
+
+        report = sso_origin_status(request)
+        status = report["status"] if report.get("status") in ("pass", "warning") else "unknown"
+        summary = report["summary"] if status != "unknown" else f"{report['summary']} Single sign-on is not checked."
+        return _check(
+            "core.sso.ui_origin",
+            "Single sign-on address",
+            status,
+            summary,
+            details={key: report.get(key) for key in ("ui_origin", "trusted_origin", "trusted_origins", "fix")},
+            help_id="core.sso-origin",
+        )
+    except Exception as exc:
+        return _could_not_run("core.sso.ui_origin", "Single sign-on address", exc)
+
+
+def _module_minimum_check() -> dict:
+    """1.18.62: a warning when an installed module is older than the minimum the installed Core names in requires.modules."""
+    try:
+        import json
+
+        from . import system_update
+        from .registry import TEC_TAC_ROOT
+
+        package = json.loads((Path(TEC_TAC_ROOT) / "tec_tac_package.json").read_text(encoding="utf-8"))
+        requires = package.get("requires") if isinstance(package, dict) else None
+        wanted = requires.get("modules") if isinstance(requires, dict) else None
+        version = str(package.get("version") or framework_version())
+        if not wanted:
+            return _check("core.modules.minimum", "Module minimums", "pass", "This Core sets no minimum module versions.", help_id="core.modules")
+        rows = system_update.module_minimum_rows(wanted)
+        problems = [system_update.module_minimum_sentence(row, core_version=version) for row in rows if not row["ok"]]
+        return _check(
+            "core.modules.minimum",
+            "Module minimums",
+            "warning" if problems else "pass",
+            " ".join(problems) if problems else f"{len(rows)} installed module(s) meet the minimum this Core needs.",
+            details=rows,
+            help_id="core.modules",
+        )
+    except Exception as exc:
+        return _could_not_run("core.modules.minimum", "Module minimums", exc)
+
+
 def _storage_check() -> dict:
     import shutil
 
@@ -433,7 +482,7 @@ def _storage_check() -> dict:
         return _check("core.storage.runtime", "Runtime storage", "fail", f"Storage diagnostics failed: {exc.__class__.__name__}: {exc}")
 
 
-def diagnostic_report(*, live_capabilities: bool = False) -> dict:
+def diagnostic_report(*, live_capabilities: bool = False, request=None) -> dict:
     """Return a read-only Core troubleshooting report.
 
     Capability provider health is metadata-only by default so a slow external
@@ -443,8 +492,8 @@ def diagnostic_report(*, live_capabilities: bool = False) -> dict:
     sections = [
         _section("versions", "Framework & UI", _version_checks()),
         _section("django", "Django & database", [_django_check(), *_migration_checks()]),
-        _section("runtime", "Runtime services", [_service_check(), _scheduler_check(), _helper_check(), _source_ownership_check(), _ui_module_sync_check(), _secret_key_access_check()]),
-        _section("modules", "Modules & capabilities", [_module_check(), _capability_check(live=live_capabilities)]),
+        _section("runtime", "Runtime services", [_service_check(), _scheduler_check(), _helper_check(), _source_ownership_check(), _ui_module_sync_check(), _secret_key_access_check(), _sso_origin_check(request)]),
+        _section("modules", "Modules & capabilities", [_module_check(), _capability_check(live=live_capabilities), _module_minimum_check()]),
         _section("contracts", "Contracts & audit", [_contract_check(), _audit_check(), _publisher_trust_check()]),
         _section("storage", "Storage", [_storage_check()]),
     ]

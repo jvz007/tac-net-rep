@@ -38,7 +38,7 @@ ids = [r["id"] for r in BROWSER]
 must(ids.count("ui.authenticated.components") == 1 and len(ids) == len(set(ids)), "the row is there once")
 must(ids.index("ui.authenticated.components") == ids.index("ui.authenticated.modulePreferences") + 1, "the row follows modulePreferences")
 comp = BROWSER[ids.index("ui.authenticated.components")]
-must(comp["operations"] == ["SearchSelect", "TagEditor", "DataTable", "FormRow", "EditorWindow", "Stepper", "FilterEditor"], comp["operations"])
+must(comp["operations"] == ["SearchSelect", "TagEditor", "DataTable", "FormRow", "EditorWindow", "Stepper", "FilterEditor", "FormSaveBar"], comp["operations"])
 must(comp["docs"] == "tec-tac-ui/docs/module-components.md" and isinstance(comp["docs"], str), comp["docs"])
 
 # (b) every FilterEditor fact

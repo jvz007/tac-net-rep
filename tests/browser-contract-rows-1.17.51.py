@@ -30,7 +30,7 @@ node = next(n for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign))
 rows = {r["id"]: r for r in ast.literal_eval(node.value)}
 comp = rows["ui.authenticated.components"]
 must(comp["operations"][:6] == ["SearchSelect", "TagEditor", "DataTable", "FormRow", "EditorWindow", "Stepper"], comp["operations"])
-must(comp["operations"][-1] == "FilterEditor", comp["operations"])  # 1.17.53 appends FilterEditor last
+must(comp["operations"][6] == "FilterEditor" and comp["operations"][7:] == ["FormSaveBar"], comp["operations"])  # 1.17.53 appends FilterEditor, 1.18.62 appends FormSaveBar last
 text = " ".join(comp["details"]) + " " + comp["purpose"]
 for needle in (
     "actions (slot)", "properties (slot)", "content (slot", "footer (slot)", "left of the close button", "the left column",

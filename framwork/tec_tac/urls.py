@@ -32,6 +32,7 @@ from .result_check_views import ResultCheckView
 from .mfa_backup_views import MfaBackupCodesView, AdminUserMfaRecoveryView, BackupCodeLoginView
 from .housekeeping_views import HousekeepingStatusView, HousekeepingPurgeView
 from .diagnostic_views import SystemDiagnosticsView
+from .sso_origin_views import SsoOriginCheckView
 from .capability_views import CapabilityListView, CapabilityDetailView
 from .contract_views import ContractCatalogView, ContractExportView
 from .audit_views import AuditRecordView
@@ -84,6 +85,7 @@ urlpatterns = [
     path("session/policy/", SessionPolicyView.as_view(), name="tec-tac-session-policy"),
     path("session/audit/", SessionAuditView.as_view(), name="tec-tac-session-audit"),
     path("session/diagnostics/", SessionDiagnosticsView.as_view(), name="tec-tac-session-diagnostics"),
+    path("access/sso-origin/", SsoOriginCheckView.as_view(), name="tec-tac-access-sso-origin"),
     path("access/security-policy/", AccountSecurityPolicyView.as_view(), name="tec-tac-access-security-policy"),
     path("access/sessions/", AdminLoginSessionListView.as_view(), name="tec-tac-access-login-sessions"),
     path("access/sessions/revoke-all/", AdminAllLoginSessionsRevokeView.as_view(), name="tec-tac-access-login-sessions-revoke-all"),

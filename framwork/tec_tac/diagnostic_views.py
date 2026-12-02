@@ -16,4 +16,4 @@ class SystemDiagnosticsView(APIView):
     def get(self, request):
         _require_module_manager(request.user)
         live = str(request.query_params.get("live_capabilities") or "").strip().lower() in {"1", "true", "yes", "on"}
-        return Response(diagnostic_report(live_capabilities=live))
+        return Response(diagnostic_report(live_capabilities=live, request=request))
