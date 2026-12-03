@@ -449,6 +449,8 @@ class TecTacSessionTrust(models.Model):
     # The theme chosen in the dropdown for this sign-in only (1.17.24). Empty means none was chosen. It lives and dies with the
     # session row, is never copied to the saved preference, and a new sign-in starts with a new row.
     session_theme = models.CharField(max_length=16, blank=True, default="")
+    # Core 1.18.64: knox, api-key, django-session or console; blank for a row made before the field existed (filled in on its next request).
+    credential_kind = models.CharField(max_length=16, blank=True, default="")
 
     class Meta:
         ordering = ("-last_seen_at", "-created_at")

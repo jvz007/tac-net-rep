@@ -391,7 +391,7 @@ kw = {k.arg: ast.unparse(k.value) for k in adds[0].keywords}
 must(kw["model_name"] == "'tectacruntimeconfig'" and kw["name"] == "'installer_address_part'", kw)
 must(kw["field"] == "models.CharField(blank=True, default='', max_length=64)", kw["field"])
 must('("tec_tac", "0052_console_ui_url")' in mig_source and mig_source.count("dependencies = [") == 1, "0053 depends on 0052 only")
-must(len(list((APP / "migrations").glob("0053_*.py"))) == 1 and not list((APP / "migrations").glob("0054_*.py")), "0053 is the only new migration")
+must(len(list((APP / "migrations").glob("0053_*.py"))) == 1, "0053 is the only 0053 migration")  # 1.18.64: 0054 now exists, so the old "no 0054" clause is gone
 must(mig_source.startswith("from django.db import migrations, models"), "the shape of its neighbours")
 rs_source = (APP / "runtime_settings.py").read_text(encoding="utf-8")
 must("installer_address_part" not in rs_source, "the part is not in runtime_settings.py (no setting name, no serializer, no PATCH)")

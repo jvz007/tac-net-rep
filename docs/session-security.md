@@ -414,3 +414,9 @@ Open sessions follow the new policy on their next request. The command adds no w
 ## UI module sync script after a UI install (1.18.2)
 
 Core's `install.sh` installs a root `systemd` path unit, `tec-tac-ui-sync-publish.path`, that watches the deployed UI `VERSION` file (`TEC_TAC_UI_DEPLOY_ROOT/VERSION`, default `/var/lib/tec-tac/ui/tec-tac/VERSION`). When a UI install rewrites it, the oneshot `tec-tac-ui-sync-publish.service` waits 5 seconds, then runs `system-update-helper.py --publish-ui-sync` as root. The helper's checks are unchanged: signed UI checkout, installed version from root-held state, root-owned parents. If it cannot publish, it prints one line, `[TEC-TAC] UI module sync script not published: <reason>`, to the journal. No sudoers line was added, and the UI installer is not edited. To retry by hand: `systemctl start tec-tac-ui-sync-publish.service`.
+
+## API keys and session limits (1.18.64)
+
+An API key is not a browser. Core keeps a trust row for each key so administrators can see it and revoke it, but the idle, absolute-lifetime and address-change limits apply to browser sessions only (Knox, Console and Django-session credentials). A key ends when someone deletes it, or when an administrator revokes its row. The sweep never touches a key row.
+
+Each trust row now records its `credential_kind` (`knox`, `api-key`, `django-session`, `console`; blank for a row made before 1.18.64, filled in on its next request). Revoking an API-key or Django-session row never deletes Knox tokens, because those rows have no token. A row of unknown kind with no Knox digest and no matching API key still takes the fail-closed path. A key row that an older release revoked by a browser limit (reason `idle-timeout`, `absolute-timeout`, `ip-change-reauthenticate` or `ip-change-terminate`, no revoker named) is reinstated on its next call and audited as `session_reinstated_api_key`. A row an administrator revoked stays revoked.

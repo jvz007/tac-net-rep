@@ -299,10 +299,44 @@ def _credential_identity(request) -> str:
     raise SessionSecurityDenied("session_invalid_state", "Authenticated session state is invalid. Cannot identify the credential used by authentication.")
 
 
-def token_fingerprint(request) -> str:
-    identity = _credential_identity(request).encode("utf-8")
+def _fingerprint_for_identity(identity: str) -> str:
     secret = str(settings.SECRET_KEY).encode("utf-8")
-    return hmac.new(secret, TOKEN_NAMESPACE + identity, hashlib.sha256).hexdigest()
+    return hmac.new(secret, TOKEN_NAMESPACE + str(identity).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def token_fingerprint(request) -> str:
+    return _fingerprint_for_identity(_credential_identity(request))
+
+
+# Core 1.18.64: what kind of credential a trust row stands for. An API key is limited by its own life (delete it, or an
+# administrator revokes the row), not by the browser idle, absolute and address-change limits.
+CREDENTIAL_KINDS = ("knox", "api-key", "django-session", "console")
+_NO_BROWSER_LIMIT_KINDS = ("api-key",)
+_NO_KNOX_TOKEN_KINDS = ("api-key", "django-session")
+# Revoke reasons that only the browser limits write. A key row carrying one of these with nobody named as the revoker is damage
+# from before 1.18.64 and is reinstated on its next call. Every other reason (an administrator's) stays revoked.
+_API_KEY_LIMIT_REASONS = ("absolute-timeout", "idle-timeout", "ip-change-reauthenticate", "ip-change-terminate")
+
+
+def _credential_kind_of(identity: str) -> str:
+    for kind in CREDENTIAL_KINDS:
+        if str(identity).startswith(kind + ":"):
+            return kind
+    return ""
+
+
+def _fingerprint_is_live_api_key(session: TecTacSessionTrust) -> bool:
+    """True when a row of unknown kind is the trust row of an API key that still exists (its fingerprint is the HMAC of api-key:<id>)."""
+    try:
+        from accounts.models import APIKey
+
+        fingerprint = str(getattr(session, "token_fingerprint", "") or "")
+        for key_id in APIKey.objects.filter(user_id=getattr(session, "user_id", None)).values_list("pk", flat=True):
+            if hmac.compare_digest(_fingerprint_for_identity(f"api-key:{key_id}"), fingerprint):
+                return True
+    except Exception:
+        logger.debug("API key lookup for a legacy session row failed.", exc_info=True)
+    return False
 
 
 def _legacy_knox_fingerprint(request) -> str:
@@ -500,6 +534,12 @@ def _invalidate_knox_for_session(session: TecTacSessionTrust) -> None:
     if digest:
         AuthToken.objects.filter(digest=digest).delete()
         return
+    # Core 1.18.64: an API key or a Django session has no Knox token. Deleting by username would sign the owner out of every browser.
+    kind = str(getattr(session, "credential_kind", "") or "")
+    if kind in _NO_KNOX_TOKEN_KINDS:
+        return
+    if not kind and _fingerprint_is_live_api_key(session):
+        return
     username = str(getattr(session, "username", "") or "").strip()
     if username:
         AuthToken.objects.filter(user__username=username).delete()
@@ -607,7 +647,10 @@ def ensure_request_session(request, *, create: bool = True) -> TecTacSessionTrus
     user = getattr(request, "user", None)
     if not getattr(user, "is_authenticated", False):
         raise SessionSecurityDenied("session_authentication_required", "Authentication is required.")
-    fingerprint = token_fingerprint(request)
+    identity = _credential_identity(request)
+    kind = _credential_kind_of(identity)
+    browser_limits = kind not in _NO_BROWSER_LIMIT_KINDS
+    fingerprint = _fingerprint_for_identity(identity)
     policy = get_effective_policy(user, request)
     client_ip = effective_client_ip(request, policy=policy)
     now = timezone.now()
@@ -631,6 +674,7 @@ def ensure_request_session(request, *, create: bool = True) -> TecTacSessionTrus
                     "last_ip": client_ip,
                     "user_agent_hash": user_agent_hash(request),
                     "knox_digest": request_knox_digest(request),
+                    "credential_kind": kind,
                     "absolute_expires_at": absolute,
                     "idle_expires_at": idle,
                 },
@@ -646,11 +690,33 @@ def ensure_request_session(request, *, create: bool = True) -> TecTacSessionTrus
                     policy=policy,
                 )
 
+        if session.revoked and not browser_limits and session.revoked_by == "" and session.revocation_reason in _API_KEY_LIMIT_REASONS:
+            # Core 1.18.64: the browser limits never applied to an API key. Undo what they did before this release; an
+            # administrator's revoke (any other reason, or a named revoker) stays.
+            reason = session.revocation_reason
+            session.revoked = False
+            session.revoked_at = None
+            session.revocation_reason = ""
+            session.save(update_fields=["revoked", "revoked_at", "revocation_reason", "updated_at"])
+            _audit("session_reinstated_api_key", session=session, reason=reason, policy=policy)
         if session.revoked:
             raise SessionSecurityDenied("session_revoked")
         if session.user_id != getattr(user, "pk", None) or session.username != username:
             _revoke_locked(session, reason="credential-user-mismatch", event_type="session_revoked", policy=policy)
             raise SessionSecurityDenied("session_invalid_state")
+
+        if not browser_limits:
+            # An API key: no idle, absolute or address-change limit. Keep the row current so administrators still see the key.
+            session.last_seen_at = now
+            update_fields = ["last_seen_at", "updated_at"]
+            if client_ip and client_ip != session.last_ip:
+                session.last_ip = client_ip
+                update_fields.append("last_ip")
+            if session.credential_kind != kind:
+                session.credential_kind = kind
+                update_fields.append("credential_kind")
+            session.save(update_fields=update_fields)
+            return session
 
         _refresh_expiry(session, policy)
         if now >= session.absolute_expires_at:
@@ -675,6 +741,9 @@ def ensure_request_session(request, *, create: bool = True) -> TecTacSessionTrus
         update_fields = ["last_seen_at", "last_ip", "absolute_expires_at", "idle_expires_at", "updated_at"]
         if _bind_knox_digest(session, digest):
             update_fields.append("knox_digest")
+        if kind and not session.credential_kind:
+            session.credential_kind = kind  # Core 1.18.64: fill in the kind of a row made before the field existed
+            update_fields.append("credential_kind")
         _refresh_expiry(session, policy)
         session.save(update_fields=update_fields)
         return session
@@ -688,6 +757,12 @@ def record_activity(request) -> dict[str, Any]:
         session = TecTacSessionTrust.objects.select_for_update().get(pk=session.pk)
         if session.revoked:
             raise SessionSecurityDenied("session_revoked")
+        if session.credential_kind in _NO_BROWSER_LIMIT_KINDS:
+            # Core 1.18.64: an API key has no idle or absolute limit.
+            session.last_activity_at = now
+            session.last_seen_at = now
+            session.save(update_fields=["last_activity_at", "last_seen_at", "updated_at"])
+            return _serialize_session(session, current=True)
         _refresh_expiry(session, policy)
         if now >= session.absolute_expires_at:
             _revoke_locked(session, reason="absolute-timeout", event_type="session_absolute_timeout", policy=policy)
@@ -1243,6 +1318,8 @@ def sweep_expired_sessions(*, now=None, limit: int = SESSION_SWEEP_DEFAULT_LIMIT
                     continue
                 if not row.knox_digest:
                     continue
+                if str(getattr(row, "credential_kind", "") or "") in _NO_KNOX_TOKEN_KINDS:
+                    continue  # Core 1.18.64: an API key or a Django session is never swept, even if a digest were ever stored on its row
                 verdict = _expiry_verdict(row, policy, now)
                 if verdict is None:
                     continue  # activity arrived after the list was read

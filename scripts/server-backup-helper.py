@@ -357,10 +357,9 @@ def load_job(job_id, config=None):
         raise SystemExit("invalid server-backup job")
     if not isinstance(job.get("request"), dict) or not isinstance(job.get("context"), dict):
         raise SystemExit("invalid server-backup job schema")
-    if job.get("action") == "validate_destination":
-        request = job["request"]
-        if set(request) != {"destination"} or not isinstance(request.get("destination"), dict):
-            raise SystemExit("invalid validate_destination request schema")
+    request = job["request"]
+    if job.get("action") == "validate_destination" and (set(request) != {"destination"} or not isinstance(request.get("destination"), dict)):
+        raise SystemExit("invalid validate_destination request schema")
     if job.get("action") == "validate_restore":
         request = job["request"]
         if set(request) == {"backup_ref", "destination", "restore_mode"}:

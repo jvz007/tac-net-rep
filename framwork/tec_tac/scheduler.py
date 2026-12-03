@@ -653,7 +653,10 @@ def latest_occurrence(schedule: TecTacSchedule, now: datetime) -> datetime | Non
     tz = _zone(schedule.timezone)
     local_now = now.astimezone(tz)
     if schedule.schedule_type == TecTacSchedule.ScheduleType.ONCE:
-        return _as_utc(schedule.run_at) if schedule.run_at else None
+        # 1.18.64: a one-time schedule has no occurrence until run_at has come (next_occurrence says the same); before
+        # this the tick saw a future run_at, skipped it as missed and switched the schedule off.
+        when = _as_utc(schedule.run_at) if schedule.run_at else None
+        return when if when and when <= now else None
     if schedule.schedule_type == TecTacSchedule.ScheduleType.INTERVAL:
         if not schedule.interval_anchor_at or not schedule.interval_seconds:
             return None

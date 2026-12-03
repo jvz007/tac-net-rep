@@ -1937,7 +1937,12 @@ def run_job(job_id):
                     raise RuntimeError("invalid install order")
                 touched = order
                 applied_renames = []
+                # 1.18.64: a failed install_packages never returns its widened list, so start with the renamed-from ids too.
                 backup_ids = list(order)
+                for action in actions:
+                    previous = str(action.get("previous_module_id") or "")
+                    if previous and previous not in backup_ids:
+                        backup_ids.append(previous)
                 confirmed = _confirmed_disable_modules(job)
                 pre_installed = set(read_installed_manifests(repo_root))
                 disabled_by_job = []
