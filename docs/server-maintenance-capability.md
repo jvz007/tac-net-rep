@@ -149,7 +149,7 @@ A signed module declares its actions in `tec_tac.json`. No root script is run by
 
 Rules, checked when the manifest is read (Python) and again by the root helper from the root-owned installed manifest. They are never read from job metadata:
 
-- Extensions only, at most 16 entries.
+- Extensions only, at most 32 entries.
 - `id` begins with `<module_id>.` and is unique.
 - `permission` is required and is one the same module declares in `permission_groups`.
 - `executable` is a path relative to the module folder, below `server_maintenance/actions/`. No absolute path, no `..`, no symlink, and the file must exist.

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """1.17.17 regression: a signed module registers its own Core server-maintenance actions from its manifest (item F2).
 
-New manifest key ``server_maintenance_actions`` (extensions only, at most 16 entries). Covered here:
+New manifest key ``server_maintenance_actions`` (extensions only, at most 32 entries). Covered here:
 
 * registry.py: the key parses into ``PluginSpec.server_maintenance_actions`` and is refused for a wrong id prefix, an absolute or
-  ``..`` executable, a symlink, an undeclared permission, a missing publisher_permissions ``server_maintenance.register``, more than 16
+  ``..`` executable, a symlink, an undeclared permission, a missing publisher_permissions ``server_maintenance.register``, more than 32
   entries, a reportset, an unknown entry key and shell-looking argv;
 * scripts/server-maintenance-helper.py ``--register-module`` / ``--unregister-module``: the executable is copied root-owned 0755 into the
   Core action root with its SHA-256, the registry file carries owner_module and permission, an upgrade drops what the manifest dropped,
@@ -120,10 +120,10 @@ refused(manifest([action(permission="other.rotate")]), "permission that this mod
 refused(manifest([{k: v for k, v in action().items() if k != "permission"}]), "permission that this module declares")
 refused(manifest(publisher_permissions=None), "publisher_permissions")
 refused(manifest(publisher_permissions=["module.install"]), "server_maintenance.register")
-refused(manifest([action(f"vendor.a{i}", permission="vendor.rotate") for i in range(17)]), "more than 16")
-# 16 is allowed
-sixteen = parse(manifest([action(f"vendor.a{i}") for i in range(16)]))
-must(len(sixteen.server_maintenance_actions) == 16, "16 entries")
+refused(manifest([action(f"vendor.a{i}", permission="vendor.rotate") for i in range(33)]), "more than 32")
+# 32 is allowed
+thirtytwo = parse(manifest([action(f"vendor.a{i}") for i in range(32)]))
+must(len(thirtytwo.server_maintenance_actions) == 32, "32 entries")
 refused(manifest("nope"), "must be a JSON array")
 refused(manifest(["nope"]), "must be a JSON object")
 refused(manifest([action(colour="red")]), "unsupported keys")
@@ -432,7 +432,7 @@ try:
         ("wrong id prefix", manifest([action("other.rotate")]), "must start with"),
         ("undeclared permission", manifest([action(permission="vendor.undeclared")]), "permission"),
         ("no publisher permission", manifest(publisher_permissions=["module.install"]), "server_maintenance.register"),
-        ("17 entries", manifest([action(f"vendor.a{i}") for i in range(17)]), "at most 16"),
+        ("33 entries", manifest([action(f"vendor.a{i}") for i in range(33)]), "at most 32"),
         ("absolute executable", manifest([action(executable="/etc/passwd")]), "relative path"),
         ("dotdot executable", manifest([action(executable="server_maintenance/actions/../../tec_tac.json")]), "below server_maintenance/actions/"),
         ("unknown key", manifest([action(colour=1)]), "documented keys"),

@@ -65,7 +65,7 @@ _CAPABILITY_VERSION_RE = re.compile(r"^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\
 # 1.17.17: manifest key ``server_maintenance_actions`` (see docs/server-maintenance-capability.md, 'Registering from a module manifest').
 SYSTEM_ACTIONS_MAX = 20
 _SYSTEM_ACTION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
-SERVER_MAINTENANCE_ACTIONS_MAX = 16
+SERVER_MAINTENANCE_ACTIONS_MAX = 32
 SERVER_MAINTENANCE_EXECUTABLE_PREFIX = "server_maintenance/actions/"
 SERVER_MAINTENANCE_REGISTER_PERMISSION = "server_maintenance.register"
 _SM_ACTION_KEYS = frozenset({
@@ -340,7 +340,7 @@ def _server_maintenance_actions(payload: dict, plugin_type: str, plugin_id: str,
     """Parse the optional ``server_maintenance_actions`` key (1.17.17): the Core server-maintenance actions a signed module registers.
 
     Each entry is ``{id, description, permission, executable, argv, parameters, timeout_seconds, success_exit_codes, revision}``
-    (and ``protected``: true, which keeps an action out of automatic registration). Extensions only, at most 16 entries. Rules:
+    (and ``protected``: true, which keeps an action out of automatic registration). Extensions only, at most 32 entries. Rules:
     ``id`` starts with ``<module_id>.`` and is unique; ``permission`` is required and is one the same module declares in
     ``permission_groups``; ``executable`` is a path below the module's ``server_maintenance/actions/`` folder (relative, no ``..``,
     no symlink, an existing file); ``argv`` and ``parameters`` follow the root helper's typed rules (no shell text: argv entries are
