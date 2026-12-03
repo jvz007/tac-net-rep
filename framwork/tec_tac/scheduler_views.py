@@ -801,7 +801,7 @@ class SchedulerRunListView(APIView):
             return False
         kind, values = ref["kind"], ref["values"]
         if kind in {"none", "module"}:
-            return True
+            return False
         if kind == "dynamic_unscoped" or not values:
             return False
         if kind == "client":
@@ -823,9 +823,7 @@ class SchedulerRunListView(APIView):
         target = f'{table}."targets_snapshot"'
         sql = f"""
         (
-          COALESCE({target}->>'type', 'none') = 'none'
-          OR COALESCE({target}->>'type', 'none') NOT IN ('client','clients','site','sites','endpoint','endpoints','agent','agents','dynamic')
-          OR (
+          (
             COALESCE({target}->>'type', '') IN ('client','clients')
             AND jsonb_typeof({target}->'ids') = 'array'
             AND jsonb_array_length({target}->'ids') > 0

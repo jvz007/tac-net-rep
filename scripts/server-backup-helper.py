@@ -686,11 +686,30 @@ def normalize_remote_path(value):
     return normalized or "."
 
 
+_CONTROL_CHAR_RE = re.compile("[\u0000-\u001f\u007f\u0085\u2028\u2029]")
+WEBDAV_VENDORS = ("fastmail", "nextcloud", "owncloud", "sharepoint", "sharepoint-ntlm", "rclone", "other")
+
+
 def safe_config_value(value, label):
     text = str(value or "").strip()
-    if "\n" in text or "\r" in text or "\x00" in text:
+    if _CONTROL_CHAR_RE.search(text):
         raise RuntimeError(f"{label} contains unsupported control characters")
     return text
+
+
+def rclone_config_line(key, value):
+    """The only way a line reaches rclone.conf: no field can add a line or an option."""
+    text = str(value if value is not None else "")
+    if _CONTROL_CHAR_RE.search(text):
+        raise RuntimeError(f"rclone {key} contains unsupported control characters")
+    return f"{key} = {text.strip()}"
+
+
+def webdav_vendor(value):
+    vendor = str(value or "").strip().lower() or "other"
+    if vendor not in WEBDAV_VENDORS:
+        raise RuntimeError("webdav vendor must be one of: " + ", ".join(WEBDAV_VENDORS))
+    return vendor
 
 
 def allowed_local_path(config, path: Path):
@@ -765,6 +784,9 @@ def validate_destination(raw, config=None):
             if item["url"].lower().startswith("http://") and not allow_insecure:
                 raise RuntimeError("plaintext WebDAV is disabled; use https:// or set allow_insecure_transport=true explicitly")
             item["allow_insecure_transport"] = allow_insecure
+            if item.get("username"):
+                item["username"] = safe_config_value(item.get("username"), "webdav username")
+            item["vendor"] = webdav_vendor(item.get("vendor"))
         if item["type"] == "s3":
             item["provider"] = safe_config_value(item.get("provider") or "Other", "s3 provider")
             item["bucket"] = safe_config_value(item.get("bucket"), "s3 bucket")
@@ -903,41 +925,42 @@ def make_rclone_config(config, destination, temp: Path, log: LimitedLog):
         raise RuntimeError("rclone is required for this remote destination type but is not installed")
     dtype = destination["type"]
     secret = load_secret(config, destination)
-    lines = ["[tectac]", f"type = {dtype if dtype != 's3' else 's3'}"]
+    line = rclone_config_line
+    lines = ["[tectac]", line("type", dtype)]
     if dtype == "sftp":
-        lines += [f"host = {destination['host']}", f"user = {destination['username']}", f"port = {destination['port']}"]
+        lines += [line("host", destination["host"]), line("user", destination["username"]), line("port", destination["port"])]
         if secret.get("password"):
             password = safe_config_value(secret["password"], "password")
-            lines.append(f"pass = {rclone_obscure(password)}")
+            lines.append(line("pass", rclone_obscure(password)))
         private_key = secret.get("private_key")
         if private_key:
             key = temp / "id_key"
             key.write_text(private_key, encoding="utf-8")
             os.chmod(key, 0o600)
-            lines.append(f"key_file = {key}")
+            lines.append(line("key_file", key))
         known = ssh_known_hosts(destination, temp, log)
         if known:
-            lines.append(f"known_hosts_file = {known}")
+            lines.append(line("known_hosts_file", known))
     elif dtype == "webdav":
-        lines += [f"url = {str(destination.get('url')).strip()}", f"vendor = {str(destination.get('vendor') or 'other').strip()}"]
+        lines += [line("url", destination.get("url")), line("vendor", webdav_vendor(destination.get("vendor")))]
         if destination.get("username"):
-            lines.append(f"user = {str(destination.get('username')).strip()}")
+            lines.append(line("user", destination.get("username")))
         if secret.get("password"):
             password = safe_config_value(secret["password"], "password")
-            lines.append(f"pass = {rclone_obscure(password)}")
+            lines.append(line("pass", rclone_obscure(password)))
     elif dtype == "s3":
         provider = safe_config_value(destination.get("provider") or "Other", "s3 provider")
-        lines += [f"provider = {provider}", "env_auth = false"]
+        lines += [line("provider", provider), line("env_auth", "false")]
         access = secret.get("access_key") or secret.get("access_key_id")
         secret_key = secret.get("secret_key") or secret.get("secret_access_key")
         if access:
-            lines.append(f"access_key_id = {safe_config_value(access, 's3 access key')}")
+            lines.append(line("access_key_id", safe_config_value(access, "s3 access key")))
         if secret_key:
-            lines.append(f"secret_access_key = {safe_config_value(secret_key, 's3 secret key')}")
+            lines.append(line("secret_access_key", safe_config_value(secret_key, "s3 secret key")))
         if destination.get("endpoint"):
-            lines.append(f"endpoint = {safe_config_value(destination.get('endpoint'), 's3 endpoint')}")
+            lines.append(line("endpoint", safe_config_value(destination.get("endpoint"), "s3 endpoint")))
         if destination.get("region"):
-            lines.append(f"region = {safe_config_value(destination.get('region'), 's3 region')}")
+            lines.append(line("region", safe_config_value(destination.get("region"), "s3 region")))
     else:
         raise RuntimeError(f"rclone adapter not supported for {dtype}")
     cfg = temp / "rclone.conf"

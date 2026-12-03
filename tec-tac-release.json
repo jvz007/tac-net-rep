@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "component": "framework",
-  "version": "1.18.62",
+  "version": "1.18.63",
   "publisher_id": "tech_flow_dynamics-dev",
   "key_id": "tech-key-dev-1025",
   "algorithm": "Ed25519",
@@ -37,14 +37,14 @@
       "sha256": "3f24fddff54cfb23b4972461716c0ede37a3bd69397e1b4f7c1c6ab283ad03b3"
     },
     {
-      "path": "RELEASE_NOTES_1.18.62.md",
-      "size": 13366,
-      "sha256": "81b2de3052e45e77dbe919c8a20be877fcb5dc2d8a31ecf29bbcb917ee15e786"
+      "path": "RELEASE_NOTES_1.18.63.md",
+      "size": 7189,
+      "sha256": "8ca66a9360cde7e2547f4b371cd38edeb88dc7dd9f8445d46a0d07b1f412e18d"
     },
     {
       "path": "VERSION",
       "size": 7,
-      "sha256": "e41180bb64973ffc8ea5e56569ee5bed8b2e5be096de907045ca099fa803e329"
+      "sha256": "cb4023265cc0022ce75a1bb2d1ef958698ef423d5b275d94ebfde27f81f89bd1"
     },
     {
       "path": "bootstrap-modules/.gitkeep",
@@ -2042,6 +2042,11 @@
       "sha256": "d6a83cf7b5739f3e2c48d5a288613ed1c42f1fd80ceeb2d4f4763c4eb48c40cb"
     },
     {
+      "path": "docs/releases/RELEASE_NOTES_1.18.62.md",
+      "size": 13366,
+      "sha256": "81b2de3052e45e77dbe919c8a20be877fcb5dc2d8a31ecf29bbcb917ee15e786"
+    },
+    {
       "path": "docs/releases/RELEASE_NOTES_1.18.7.md",
       "size": 8293,
       "sha256": "4ccb788a1202167ae771c2eee79a0cd2f7063dfb7159347f16a54e7dc204d421"
@@ -3258,8 +3263,8 @@
     },
     {
       "path": "framwork/tec_tac/scheduler_views.py",
-      "size": 68017,
-      "sha256": "40f18dbe85a7fe29bb4c6896745fb66ebe24a86f1c88cc6b2c943c0c53f6df8c"
+      "size": 67816,
+      "sha256": "e72619d41c47d4b0691d7beda764328581c742387826a2719880db4692add952"
     },
     {
       "path": "framwork/tec_tac/secret_store.py",
@@ -3588,8 +3593,8 @@
     },
     {
       "path": "scripts/server-backup-helper.py",
-      "size": 279880,
-      "sha256": "e73c02a3af203a4c70613e6c5892558d174dab9aeb0be418f6d47c66bbb6b5de"
+      "size": 280812,
+      "sha256": "3e82ecaf16de04cd5fad9e61b6a93b6ef5d569787ac909b563ae9b3bbb755a87"
     },
     {
       "path": "scripts/server-maintenance-helper.py",
@@ -3624,7 +3629,7 @@
     {
       "path": "tec_tac_package.json",
       "size": 166,
-      "sha256": "f70a7552358ec0bd506995e60368e362d6161cc53613adbef9aec2257c854ee7"
+      "sha256": "05f71663b4dbcd519ab1aa1e71ff2baf5c10fcd9720ba4ce192a61d3493cf549"
     },
     {
       "path": "templates/plugin/extension/tec_tac.json",
@@ -5377,6 +5382,11 @@
       "sha256": "bd3d24ececa10a8fb59e797394d004059b5546d23a5cfd14d45780216f20605f"
     },
     {
+      "path": "tests/legacy/version-1.18.62.py",
+      "size": 3818,
+      "sha256": "804163beee38a65cc5f47b1a2e2a644d85c3c1972639430b287b4ca70e8543e7"
+    },
+    {
       "path": "tests/legacy/version-1.18.7.py",
       "size": 2210,
       "sha256": "4c43a8f2098ce2e47fbf3579d8d33cc0f2cfaa7ccf2cfc4eafd5bad3b5ce6b3f"
@@ -6208,8 +6218,8 @@
     },
     {
       "path": "tests/release-integrity.sh",
-      "size": 5946,
-      "sha256": "e832e012d9bafa93ad60cdfc05d91dda56420c36897eeb849ea5ccd6b563a97a"
+      "size": 6090,
+      "sha256": "fc247ec8089ef8885f98363a6548af762a091406971f9434df8707ab448a350d"
     },
     {
       "path": "tests/replacement-registration-statement-1.17.68.py",
@@ -7242,14 +7252,19 @@
       "sha256": "66c6397f0b84b0fc26042d94ae3df6bb4e51ca7d63d056a98961e93c1b682bcf"
     },
     {
+      "path": "tests/scheduler-history-module-none-scope-1.18.63.py",
+      "size": 3158,
+      "sha256": "1f29eff610977e811bfccb82f0464b967f6665f01fd0079fae793c78d7bb8dea"
+    },
+    {
       "path": "tests/scheduler-history-query-efficiency.py",
       "size": 1388,
       "sha256": "bc3e4e0e0154c01fd8c6a581be8d251a6469274f38661484fdb489c6b597fd89"
     },
     {
       "path": "tests/scheduler-history-scope-snapshot.py",
-      "size": 1661,
-      "sha256": "cf82ebf03a7368d31ca11e0a3cfce6467144da1f827e6f9160a5ad99b15af47a"
+      "size": 1669,
+      "sha256": "cfcb0755f2c8947010eafbd44b8b8acd4d189dcebd34970fae17038ed32e342a"
     },
     {
       "path": "tests/scheduler-interval-foundation.py",
@@ -7610,6 +7625,11 @@
       "path": "tests/server-backup-validate-stage-1.17.54.py",
       "size": 13376,
       "sha256": "f232f01b2b7f7827a156bb960d2be84718af0e581512462aec8e146d620d7958"
+    },
+    {
+      "path": "tests/server-backup-webdav-rclone-injection-1.18.63.py",
+      "size": 7063,
+      "sha256": "9cc6988b2a3dff90e8f2f80536d640566a655f49be201e96b33b2d71352fc427"
     },
     {
       "path": "tests/server-job-finished-hook-1.17.62.py",
@@ -8617,9 +8637,9 @@
       "sha256": "9fc70da5923a2808e009896ff1fce0abb1ae507e847cf28b05faea1575d30714"
     },
     {
-      "path": "tests/version-1.18.62.py",
-      "size": 3818,
-      "sha256": "804163beee38a65cc5f47b1a2e2a644d85c3c1972639430b287b4ca70e8543e7"
+      "path": "tests/version-1.18.63.py",
+      "size": 3352,
+      "sha256": "d8db3a41c80f8339eb6ad100c9ee3f4e790b4be6aefc15e73f1780e7ce1ad9f7"
     },
     {
       "path": "tests/version-rebuild-ordering.py",
