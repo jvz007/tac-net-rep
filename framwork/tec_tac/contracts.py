@@ -1705,6 +1705,114 @@ CORE_CONTRACTS = (
         ),
         "audience": "consumer/backend",
     },
+    {
+        "area": "stored-scope",
+        "import_path": "tec_tac.stored_scope",
+        "name": "require_stored_scope",
+        "kind": "python",
+        "purpose": (
+            "require_stored_scope(*, context, client_id=None, site_id=None, agent_id=None) -> StoredScope(client_id, site_id, agent_id) (1.18.65; capability core.stored_scope 1.0.0; framework >=1.18.65). "
+            "Checks that the person in context may still use the client, site or endpoint a module's own stored row names. The ids are the values the module read from its own row, never a request body: there is no request parameter. "
+            "Core loads the real records from Tactical and works out the client of a site or endpoint from the database, so a stored client id that disagrees with the site's real client is refused. "
+            "A site (or endpoint) is allowed on a site grant or a whole-client grant of its real client; a client-only record needs the whole client (a site-only role never holds it); an unrestricted caller passes only when every named record exists. "
+            "A missing record, one out of scope, a malformed id, no id, an ambiguous endpoint id and any lookup error all raise the same ResourceNotFound with the same sentence (no existence leak). A caller that is not signed in, or a service context that is not global, raises ResourcePermissionDenied. See docs/stored-scope.md."
+        ),
+        "audience": "consumer/backend",
+    },
+    {
+        "area": "stored-scope",
+        "import_path": "tec_tac.stored_scope",
+        "name": "stored_scope_allowed",
+        "kind": "python",
+        "purpose": (
+            "stored_scope_allowed(*, context, client_id=None, site_id=None, agent_id=None) -> bool (1.18.65; capability core.stored_scope 1.0.0). The same decision as require_stored_scope as a yes or no. It never raises for a refusal; a caller that is not signed in reads as False. Use it to hide a row; use require_stored_scope before acting on one."
+        ),
+        "audience": "consumer/backend",
+    },
+    {
+        "area": "stored-scope",
+        "import_path": "tec_tac.stored_scope",
+        "name": "require_row_in_scope",
+        "kind": "python",
+        "purpose": (
+            "require_row_in_scope(row, *, context, client_id_attr='client_id', site_id_attr='site_id', agent_id_attr='agent_id') -> StoredScope (1.18.65; capability core.stored_scope 1.0.0). require_stored_scope for a module-owned row, an object or a dict: the three names say where the ids live (None for one the row does not have). A missing or empty attribute counts as not named."
+        ),
+        "audience": "consumer/backend",
+    },
+    {
+        "area": "audit-outcome",
+        "import_path": "tec_tac.audit",
+        "name": "record_outcome",
+        "kind": "python",
+        "purpose": (
+            "record_outcome(*, actor, module_id, outcome, action, object_type, object_id=None, reason_code=None, message=None, before=None, after=None, metadata=None, request=None, correlation_id=None, strict=False, agent_id=None, verified_run=None) -> dict (1.18.65; capability core.audit_outcome 1.0.0; framework >=1.18.65). "
+            "outcome is success, refused or failed; action is the action the module declares. success writes that action. refused writes deny with metadata.reason_code and metadata.declared_action (the existing deny-row rules decide who may have it written). failed writes the declared action with metadata.result failed and the same two keys (reason_code, declared_action); the Core-only custom:operation-failed is never written from here, and a module cannot pass it to record(). "
+            "reason_code is required for refused and failed and must match ^[a-z][a-z0-9_-]{0,63}$ (AuditContractError otherwise). Message and metadata are scrubbed of secrets and size-limited. An actor the module's rules do not allow (for example a premium module) writes nothing and gets recorded False, error actor_not_allowed, never an exception. Persistence errors follow record(): recorded False, AuditWriteError only with strict=True. See docs/audit-outcome.md."
+        ),
+        "audience": "consumer/backend",
+    },
+    {
+        "area": "audit-outcome",
+        "import_path": "tec_tac.audit",
+        "name": "audited_change",
+        "kind": "python",
+        "purpose": (
+            "audited_change(*, actor, module_id, action, object_type, object_id, request=None, message=None, before=None, after=None, metadata=None, correlation_id=None, strict=False, agent_id=None, verified_run=None, failure_reason_code='operation_failed') -> context manager (1.18.65; capability core.audit_outcome 1.0.0). "
+            "Runs the module's change in its own transaction.atomic() (a savepoint inside another). On normal exit the success row is written inside the same block, so it commits or rolls back with the change. On an exception the change is rolled back, the failed row (the declared action, metadata.result failed) is written after the block is left, and the exception is raised again unchanged. "
+            "The rule: a refusal or failure row survives the rollback of the change it describes; a success row never outlives its change. The block's value has durable (False when the caller is itself inside an outer transaction that may still roll back, so the failed row can be lost with it), after, metadata, message, outcome and row. See docs/audit-outcome.md."
+        ),
+        "audience": "consumer/backend",
+    },
+    {
+        "area": "job-outcome",
+        "import_path": "tec_tac.job_outcome",
+        "name": "done",
+        "kind": "python",
+        "purpose": (
+            "done(message) -> JobOutcome(state 'done'). The job worked. (1.18.65; capability core.job_outcome 1.0.0; framework >=1.18.65). A JobOutcome has state (done, failed, unknown), a plain message of up to 500 printable characters in sentence case, an optional code slug, is_success (True only for done) and as_dict() -> {state, message, code}. A Scheduler handler that returns a JobOutcome ends its run succeeded (done) or failed (failed with error_type JobFailed, unknown with error_type OutcomeUnknown), with no retry. See docs/job-outcome.md."
+        ),
+        "audience": "consumer/backend",
+    },
+    {
+        "area": "job-outcome",
+        "import_path": "tec_tac.job_outcome",
+        "name": "failed",
+        "kind": "python",
+        "purpose": (
+            "failed(message, code=None) -> JobOutcome(state 'failed'). The job did not work. (1.18.65; capability core.job_outcome 1.0.0; framework >=1.18.65). A JobOutcome has state (done, failed, unknown), a plain message of up to 500 printable characters in sentence case, an optional code slug, is_success (True only for done) and as_dict() -> {state, message, code}. A Scheduler handler that returns a JobOutcome ends its run succeeded (done) or failed (failed with error_type JobFailed, unknown with error_type OutcomeUnknown), with no retry. See docs/job-outcome.md."
+        ),
+        "audience": "consumer/backend",
+    },
+    {
+        "area": "job-outcome",
+        "import_path": "tec_tac.job_outcome",
+        "name": "unknown",
+        "kind": "python",
+        "purpose": (
+            "unknown(message, code=None) -> JobOutcome(state 'unknown'). The request went out and Core cannot tell whether it was acted on; never shown as success and never retried by the Scheduler. (1.18.65; capability core.job_outcome 1.0.0; framework >=1.18.65). A JobOutcome has state (done, failed, unknown), a plain message of up to 500 printable characters in sentence case, an optional code slug, is_success (True only for done) and as_dict() -> {state, message, code}. A Scheduler handler that returns a JobOutcome ends its run succeeded (done) or failed (failed with error_type JobFailed, unknown with error_type OutcomeUnknown), with no retry. See docs/job-outcome.md."
+        ),
+        "audience": "consumer/backend",
+    },
+    {
+        "area": "job-outcome",
+        "import_path": "tec_tac.job_outcome",
+        "name": "from_exception",
+        "kind": "python",
+        "purpose": (
+            "from_exception(exc, *, unknown_types=()) -> JobOutcome. An exception in unknown_types, a timeout, or a connection reset, aborted or broken after it was made gives unknown; any other exception gives failed. The message is a fixed sentence, never str(exc), so no secret or path leaks. (1.18.65; capability core.job_outcome 1.0.0; framework >=1.18.65). A JobOutcome has state (done, failed, unknown), a plain message of up to 500 printable characters in sentence case, an optional code slug, is_success (True only for done) and as_dict() -> {state, message, code}. A Scheduler handler that returns a JobOutcome ends its run succeeded (done) or failed (failed with error_type JobFailed, unknown with error_type OutcomeUnknown), with no retry. See docs/job-outcome.md."
+        ),
+        "audience": "consumer/backend",
+    },
+    {
+        "area": "job-outcome",
+        "import_path": "tec_tac.job_outcome",
+        "name": "settle",
+        "kind": "python",
+        "purpose": (
+            "settle(fn, *, unknown_types=()) -> JobOutcome. Runs fn and returns exactly one JobOutcome: a JobOutcome return passes through, None or a truthy return is done, a falsy return is failed, an exception maps as from_exception. KeyboardInterrupt and SystemExit are never swallowed. (1.18.65; capability core.job_outcome 1.0.0; framework >=1.18.65). A JobOutcome has state (done, failed, unknown), a plain message of up to 500 printable characters in sentence case, an optional code slug, is_success (True only for done) and as_dict() -> {state, message, code}. A Scheduler handler that returns a JobOutcome ends its run succeeded (done) or failed (failed with error_type JobFailed, unknown with error_type OutcomeUnknown), with no retry. See docs/job-outcome.md."
+        ),
+        "audience": "consumer/backend",
+    },
 )
 
 HTTP_CONTRACT_DETAILS = {
@@ -3673,6 +3781,7 @@ BROWSER_CONTRACTS = (
 )
 
 RULES = (
+    "Shared helpers (Core 1.18.65, additive, each 1.0.0): core.stored_scope (tec_tac.stored_scope: require_stored_scope, stored_scope_allowed, require_row_in_scope) checks a person may still use the client, site or endpoint a module's own stored row names, with one identical refusal for a missing and an out-of-scope record. core.audit_outcome (tec_tac.audit: record_outcome, audited_change) writes success, refused (deny) and failed (custom:operation-failed) rows; a refusal or failure row survives the rollback of its change, a success row never outlives it. core.job_outcome (tec_tac.job_outcome) names a job's end done, failed or unknown; the Scheduler stores a handler's JobOutcome and never retries it. A module that uses one requires framework >=1.18.65 and feature-detects it with has_capability. See docs/stored-scope.md, docs/audit-outcome.md and docs/job-outcome.md.",
     "Agent downloads (core.agent_downloads 1.0.0, Core 1.18.37): a module that must hand one of its own files (an agent installer) to one device calls tec_tac.agent_downloads.grant_download(module_id, agent_id=..., path=..., sha256=..., ttl_seconds=600) after has_capability('core.agent_downloads'), requires framework >=1.18.37 and lists the capability under dependencies. The file must sit in the module's own installed folder or /var/lib/tec-tac/<module id>/, with no symlink, up to 100 000 000 bytes; the link lasts 30 to 900 seconds and serves only that device, which proves itself with its agent token and X-Agent-Id. Keep the SHA-256 of each file yourself. Core verifies the caller from the call stack and never knows what the file means.",
     "Public Endpoint Agent installer (core.agent_downloads 1.1.0, Core 1.18.39, AD-74): the one module Core names as publisher (endpoint-agent-management) calls tec_tac.agent_downloads.publish_installer(module_id, path=..., sha256=..., version=...) after has_capability('core.agent_downloads'), requires framework >=1.18.39 and lists the capability under dependencies, to make one .msi file in its own folder the installer that GET /api/tfd/endpoint-agent/<part>/installer.msi serves without sign-in (the fixed address without a part was removed in Core 1.18.61). Only one installer exists at a time; unpublish_installer withdraws it. Core hashes the file once at publish, re-hashes it only when its size or modified time change, and answers 404 on any mismatch or while the publisher module is disabled. Publish and unpublish write strict audit rows; a download writes none. A module that is not the publisher gets denied.",
     "First-install address of the public installer (core.agent_downloads 1.2.0, Core 1.18.60, additive): the publisher calls tec_tac.agent_downloads.installer_address(module_id) and gets https://<host>/api/tfd/endpoint-agent/<part>/installer.msi, where <part> is 32 random URL-safe characters that differ on every server (made on first use, kept in Core's runtime configuration, never logged, audited or returned by a Core route). publish_installer's ok result carries the same address as url. A wrong, short, long or old part answers the same empty 404 as nothing published. A superuser regenerates the part with POST /api/tfd/system/installer-address/regenerate/ ({confirm: true}) and the old address stops at once; the change is audited without the part. Requires framework >=1.18.60. The fixed GET /api/tfd/endpoint-agent/installer.msi was removed in Core 1.18.61 and answers 404; installer_address() is the only way to the address.",

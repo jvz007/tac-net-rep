@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "component": "framework",
-  "version": "1.18.64",
+  "version": "1.18.65",
   "publisher_id": "tech_flow_dynamics-dev",
   "key_id": "tech-key-dev-1025",
   "algorithm": "Ed25519",
@@ -37,14 +37,14 @@
       "sha256": "3f24fddff54cfb23b4972461716c0ede37a3bd69397e1b4f7c1c6ab283ad03b3"
     },
     {
-      "path": "RELEASE_NOTES_1.18.64.md",
-      "size": 9458,
-      "sha256": "5da8aa87dc8b84e39594e8b7bfd99babc010617cae8007dc59939beeec26962f"
+      "path": "RELEASE_NOTES_1.18.65.md",
+      "size": 9086,
+      "sha256": "a1b597418fbf346a13ee9216a6416d2505b28943c855a2af150ef11a585cf24f"
     },
     {
       "path": "VERSION",
       "size": 7,
-      "sha256": "f9101c88ff39ccabc4809b98b3b0ff1434508b459cb34657a671d4ff1528d40b"
+      "sha256": "9ec7d7a2c42df6a98ca3fc6069d2ce9d6a4a29a666230bb559f7d9ce988ca360"
     },
     {
       "path": "bootstrap-modules/.gitkeep",
@@ -82,14 +82,19 @@
       "sha256": "26edd3aafaef5e5524b50c1f0d255ce2588fad5b280a1d26234eef48fcaf4137"
     },
     {
+      "path": "docs/audit-outcome.md",
+      "size": 4515,
+      "sha256": "02a5fc6324b6f5458cd34c7a1e6b3fa6f77e0804a37cab173effa27784d3dda2"
+    },
+    {
       "path": "docs/caller-identity.md",
       "size": 11713,
       "sha256": "74cd3c226f555f58f6bd656741d747dfd0f0b2b7bf4d371721ed8f59056ab87b"
     },
     {
       "path": "docs/capabilities.md",
-      "size": 22798,
-      "sha256": "01e881c863f4b69c23f46bf819a500735c2e769d6e95cf1ea91025ccdeb1952f"
+      "size": 23962,
+      "sha256": "d0f8bfd9724bf352a3c24764558d6dcfb418bc4aca9d2a253d0b77e0f482834e"
     },
     {
       "path": "docs/client-address.md",
@@ -147,9 +152,14 @@
       "sha256": "783ef21a81b05ba21bc4f0e43937aac40ac36a3780dd56d8fec0f85905c3b8ef"
     },
     {
+      "path": "docs/job-outcome.md",
+      "size": 2740,
+      "sha256": "06425d08a5faefb26aafed4552b2d8dc593b97af8ad1b67d70f2083254d3494b"
+    },
+    {
       "path": "docs/module-audit.md",
-      "size": 35655,
-      "sha256": "6c289efe570cd4069b3de2c22cf86d25690cd8986abb3e8b40baf9b99245c6ad"
+      "size": 36626,
+      "sha256": "020d2c3435cf85b92428673fb9e6090f4e1771f7d043f3cd54e9e846356f7e72"
     },
     {
       "path": "docs/module-categories.md",
@@ -2052,6 +2062,11 @@
       "sha256": "8ca66a9360cde7e2547f4b371cd38edeb88dc7dd9f8445d46a0d07b1f412e18d"
     },
     {
+      "path": "docs/releases/RELEASE_NOTES_1.18.64.md",
+      "size": 9458,
+      "sha256": "5da8aa87dc8b84e39594e8b7bfd99babc010617cae8007dc59939beeec26962f"
+    },
+    {
       "path": "docs/releases/RELEASE_NOTES_1.18.7.md",
       "size": 8293,
       "sha256": "4ccb788a1202167ae771c2eee79a0cd2f7063dfb7159347f16a54e7dc204d421"
@@ -2173,8 +2188,8 @@
     },
     {
       "path": "docs/scheduler.md",
-      "size": 46089,
-      "sha256": "6ca9da247a861bf5016a0fcf28c375e83b2f4d94e023eca072a553a7cab6ceb6"
+      "size": 46678,
+      "sha256": "e503b979946e0e658970a945a484bc02ace0b2540bb9b91b0ecc302eda5db3e9"
     },
     {
       "path": "docs/secret-store.md",
@@ -2205,6 +2220,11 @@
       "path": "docs/sso-origin.md",
       "size": 2177,
       "sha256": "56dc89815c360be38736a28652c5b497a6a30fa019ff1af84990b2f9c3c32f37"
+    },
+    {
+      "path": "docs/stored-scope.md",
+      "size": 3260,
+      "sha256": "7d42a38b5864523125bf155a0a649564d85283919ca91f3247fc295926afd989"
     },
     {
       "path": "docs/system-actions.md",
@@ -2473,13 +2493,13 @@
     },
     {
       "path": "framwork/tec_tac/apps.py",
-      "size": 16922,
-      "sha256": "6be1628815252d6a32079031c0632eecd69810fabdfeb91322c603c1b0d1326e"
+      "size": 17995,
+      "sha256": "b710957a9616a5302e9879fde41f8e2eee13931639ca990ba93b9b88f19f03bf"
     },
     {
       "path": "framwork/tec_tac/audit.py",
-      "size": 53095,
-      "sha256": "677c009023c2fbe662717c6acf98653973e963dfbd77525ad768ae70180cb8c1"
+      "size": 70471,
+      "sha256": "a6c0f587d97f442221eaca861e6ab64aead225610dcf51fb3cf8df242e68b3fe"
     },
     {
       "path": "framwork/tec_tac/audit_views.py",
@@ -2548,8 +2568,8 @@
     },
     {
       "path": "framwork/tec_tac/contracts.py",
-      "size": 595577,
-      "sha256": "682be0d43c3b24aa02efc11c676788ee857970e6705d19a2f33f54e449dc19e3"
+      "size": 606466,
+      "sha256": "a279896edd9b234cb54ba9a44822344754cedaf386b79506b3537e11297102c3"
     },
     {
       "path": "framwork/tec_tac/dashboard_views.py",
@@ -2625,6 +2645,11 @@
       "path": "framwork/tec_tac/installer_address_views.py",
       "size": 2078,
       "sha256": "6c8d74076bf63580c4fe2e5204a60adb7582bdf4e16b04b30e277e1f459a5fb7"
+    },
+    {
+      "path": "framwork/tec_tac/job_outcome.py",
+      "size": 7130,
+      "sha256": "3e35744f991c23c0f8222610b7f46423343c0f10ee58f59d7e31f9e8c1f6c7f6"
     },
     {
       "path": "framwork/tec_tac/lazy_patterns.py",
@@ -3188,8 +3213,8 @@
     },
     {
       "path": "framwork/tec_tac/resources_adapter.py",
-      "size": 72336,
-      "sha256": "e6d1fded17dcc315d777c70badcb1cd0b5fc6cceffbf8c90af1a43810fbc0a3f"
+      "size": 74397,
+      "sha256": "9e7a83ccd079fdc10e29f8cb01526c890f9ba294cc3c438865146d13ea134abe"
     },
     {
       "path": "framwork/tec_tac/result_check_views.py",
@@ -3327,6 +3352,11 @@
       "sha256": "7f97bcf98dfc55fe9f1376b51cf641408c2ef2fa21105a711007262ed4646c35"
     },
     {
+      "path": "framwork/tec_tac/stored_scope.py",
+      "size": 9035,
+      "sha256": "30d1a8488c7ecccf6d57c1cd4fdf942304a2db0bd70a65638d5cd2b50eeeeada"
+    },
+    {
       "path": "framwork/tec_tac/system_action_confirmation.py",
       "size": 22954,
       "sha256": "fdbf34d1f2f82d7ed1ff7d69e2245480a1719b07b224e5ea31928d76a5850b25"
@@ -3398,8 +3428,8 @@
     },
     {
       "path": "framwork/tec_tac/tasks.py",
-      "size": 16212,
-      "sha256": "bdc945d9c4d95f4631ce5025f5e438a24dfcf4a8ec7e1168c4cb9c127d586fbc"
+      "size": 17888,
+      "sha256": "84420b824836a6eab54f2e90a1d0ff948edbe2a9f621fde97cd289e5de67e3cb"
     },
     {
       "path": "framwork/tec_tac/tests/__init__.py",
@@ -3639,7 +3669,7 @@
     {
       "path": "tec_tac_package.json",
       "size": 166,
-      "sha256": "11e5c461c6db1c01bfa9e4c9dfe5186bedc8fab92a37c64a629a9233028c8ee4"
+      "sha256": "44e3d7fc6a918ccdbdff9bfab61fb7dbc4f016ed2b3f53174b2476282822fe30"
     },
     {
       "path": "templates/plugin/extension/tec_tac.json",
@@ -3805,6 +3835,11 @@
       "path": "tests/audit-declared-owner-rows-1.17.20.py",
       "size": 12732,
       "sha256": "af62d134cb3bccdf0b3d00708f9b4905138eabe01cd7d0dec89b32cc3f63fa6c"
+    },
+    {
+      "path": "tests/audit-outcome-1.18.65.py",
+      "size": 20353,
+      "sha256": "2110a027219afd910e58d61272f5183ddb0a13687e78fcedf19a26dfcddb2b2b"
     },
     {
       "path": "tests/audit-private-operation-writer-1.17.8.py",
@@ -4752,6 +4787,11 @@
       "sha256": "27ecf2eddf9db805c9d8f907aa6a6acd3d9e2077563bfb47b42fc2f5060b2a11"
     },
     {
+      "path": "tests/job-outcome-1.18.65.py",
+      "size": 8923,
+      "sha256": "8b5406c34fbd5d3c7658bd9f36adbcdf1c35459005294f391657d43caaf67b30"
+    },
+    {
       "path": "tests/l10-publication-atomicity-1.15.171.py",
       "size": 950,
       "sha256": "e74dce4d1f218378bcb321442d8f09843c43b6412af224ae4d87c15bdd6ba276"
@@ -5400,6 +5440,11 @@
       "path": "tests/legacy/version-1.18.63.py",
       "size": 3352,
       "sha256": "d8db3a41c80f8339eb6ad100c9ee3f4e790b4be6aefc15e73f1780e7ce1ad9f7"
+    },
+    {
+      "path": "tests/legacy/version-1.18.64.py",
+      "size": 3676,
+      "sha256": "b6cb94dee9846e8d767eb66e05ecec11b10b2effc6ee57257f3bdf90fd8a14cf"
     },
     {
       "path": "tests/legacy/version-1.18.7.py",
@@ -6238,8 +6283,8 @@
     },
     {
       "path": "tests/release-integrity.sh",
-      "size": 6336,
-      "sha256": "ed0dbd3fcf729d53241f6faddeeec946f0f5bd0e4aae4c5775cd68e949b191be"
+      "size": 6480,
+      "sha256": "af88c0bc4bef56a6f058b56e5541198fd5dac2b965215dcc6c19ada85154907d"
     },
     {
       "path": "tests/replacement-registration-statement-1.17.68.py",
@@ -7907,6 +7952,11 @@
       "sha256": "52e59f6872736891b64ba5079842ad5731e0f25ba54988c732c4f870042872db"
     },
     {
+      "path": "tests/stored-scope-1.18.65.py",
+      "size": 14017,
+      "sha256": "b2126ecadd8571716f5c64d95de21ab820715b64c111fac3f80993647c8c8b74"
+    },
+    {
       "path": "tests/system-actions-audit-1.17.61.py",
       "size": 6911,
       "sha256": "eb78dd8bba4e052c404ff5106db1d57644fa02592cd21106f1bf75d40cbe4f03"
@@ -8672,9 +8722,9 @@
       "sha256": "9fc70da5923a2808e009896ff1fce0abb1ae507e847cf28b05faea1575d30714"
     },
     {
-      "path": "tests/version-1.18.64.py",
-      "size": 3676,
-      "sha256": "b6cb94dee9846e8d767eb66e05ecec11b10b2effc6ee57257f3bdf90fd8a14cf"
+      "path": "tests/version-1.18.65.py",
+      "size": 3576,
+      "sha256": "c029bc87d85033769bf79654688ed888db30300b9c89070988895e5ef5dd4eb8"
     },
     {
       "path": "tests/version-rebuild-ordering.py",

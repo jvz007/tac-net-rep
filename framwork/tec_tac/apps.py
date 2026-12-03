@@ -208,6 +208,29 @@ class TecTacFrameworkConfig(AppConfig):
         except Exception:
             logger.exception("Tec-Tac core.result_checks capability could not be registered")
 
+        # 1.18.65: three small helpers every module can use (core.stored_scope, core.audit_outcome, core.job_outcome). Each in its own try block:
+        # a fault is logged and never stops start-up, and a module that finds no capability (has_capability) does not use it.
+        try:
+            from .stored_scope import register_core_stored_scope_capability
+
+            register_core_stored_scope_capability()
+        except Exception:
+            logger.exception("Tec-Tac core.stored_scope capability could not be registered")
+
+        try:
+            from .audit import register_core_audit_outcome_capability
+
+            register_core_audit_outcome_capability()
+        except Exception:
+            logger.exception("Tec-Tac core.audit_outcome capability could not be registered")
+
+        try:
+            from .job_outcome import register_core_job_outcome_capability
+
+            register_core_job_outcome_capability()
+        except Exception:
+            logger.exception("Tec-Tac core.job_outcome capability could not be registered")
+
         # 1.18.56: the capability a module uses to take a request from the Engineer Console (core.console_session). Its own try block: a fault is
         # logged and never stops start-up.
         try:

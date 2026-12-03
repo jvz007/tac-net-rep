@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 import uuid
 from pathlib import Path
 from typing import Any
@@ -1070,6 +1071,318 @@ def _record_row(
             "error_type": exc.__class__.__name__,
             "module_id": module["id"],
         }
+
+
+OUTCOMES = ("success", "refused", "failed")
+_REASON_CODE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+_SECRET_KEY_RE = re.compile(r"(?i)(password|passwd|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)")
+_REDACTED = "<redacted>"
+_REDACT_DEPTH = 8
+ACTOR_NOT_ALLOWED = "actor_not_allowed"
+
+
+def _checked_reason_code(value: Any, outcome: str) -> str | None:
+    """1.18.65: a refused or failed row needs a reason code of the form ``^[a-z][a-z0-9_-]{0,63}$``; a success row takes none."""
+    if outcome == "success":
+        if value is not None:
+            raise AuditContractError("reason_code belongs to a refused or failed outcome only.")
+        return None
+    if not isinstance(value, str) or not _REASON_CODE_RE.fullmatch(value):
+        raise AuditContractError("reason_code must match ^[a-z][a-z0-9_-]{0,63}$.")
+    return value
+
+
+def _redact_outcome_value(value: Any, depth: int = 0) -> Any:
+    """1.18.65: the message and metadata of an outcome row never carry a secret. Text goes through the job-log scrubber (headers, bearer
+    tokens, key=value pairs, URL credentials, private keys); a value under a key that names a secret is replaced whole. Pattern based, so
+    a module still passes no secret on purpose."""
+    if depth > _REDACT_DEPTH:
+        return _REDACTED
+    if isinstance(value, str):
+        try:
+            from .module_job_logs import scrub_text
+
+            return scrub_text(value)
+        except Exception:
+            return _REDACTED  # fail closed: a scrubber that cannot run leaves no raw text
+    if isinstance(value, dict):
+        return {
+            str(key): (_REDACTED if _SECRET_KEY_RE.search(str(key)) and item is not None else _redact_outcome_value(item, depth + 1))
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_redact_outcome_value(item, depth + 1) for item in value]
+    return value
+
+
+def _outcome_arguments(outcome: Any, action: Any, object_type: Any, reason_code: Any, message: Any, metadata: Any) -> tuple[str, str, str, str | None, Any, dict]:
+    """Validate everything a module controls before anything is written. Returns (outcome, declared action, object type, reason code,
+    clean message, clean metadata). Raises AuditContractError."""
+    if outcome not in OUTCOMES:
+        raise AuditContractError("outcome must be success, refused or failed.")
+    declared = _normalize_action(action)
+    _refuse_core_only_action(declared)
+    object_type = _normalize_object_type(object_type)
+    code = _checked_reason_code(reason_code, outcome)
+    if metadata is not None and not isinstance(metadata, dict):
+        raise AuditContractError("metadata must be an object when provided.")
+    clean_metadata = _redact_outcome_value(dict(metadata or {}))
+    if outcome != "success":
+        # Core's own keys last, so a module cannot override them.
+        clean_metadata["reason_code"] = code
+        if outcome == "failed":
+            clean_metadata["result"] = "failed"
+        clean_metadata["declared_action"] = declared
+    clean_message = None if message is None else _redact_outcome_value(str(message))
+    return outcome, declared, object_type, code, clean_message, clean_metadata
+
+
+def _write_outcome(*, outcome: str, declared: str, object_type: str, clean_message, clean_metadata: dict, actor, module_id: str,
+                   object_id: Any, before: Any, after: Any, request, correlation_id: Any, strict: bool, agent_id: Any, verified_run) -> dict[str, Any]:
+    """Write one already validated outcome row. A person the module's rules do not allow gives recorded False, error actor_not_allowed."""
+    # success and failed: the declared action (a failed row is told apart by metadata.result "failed"; the Core-only custom:operation-failed
+    # is never written from here, 1.18.65-1); refused: deny (the existing deny-row rules decide).
+    written = "deny" if outcome == "refused" else declared
+    module = _resolve_module(module_id)
+    try:
+        _actor_provenance(actor, module, None, written, True, request, verified_run)
+    except AuditContractError:
+        logger.warning("Tec-Tac audit outcome refused for module %s: the actor may not have a row written for it.", module["id"])
+        return {"recorded": False, "error": ACTOR_NOT_ALLOWED, "module_id": module["id"], "outcome": outcome}
+    result = _record_row(
+        actor=actor, module_id=module_id, action=written, object_type=object_type, object_id=object_id, message=clean_message,
+        before=before, after=after, metadata=clean_metadata, request=request, correlation_id=correlation_id, strict=strict,
+        verified_run=verified_run, agent_id=agent_id,
+    )
+    return {**result, "outcome": outcome}
+
+
+def record_outcome(
+    *,
+    actor,
+    module_id: str,
+    outcome: str,
+    action: str,
+    object_type: str,
+    object_id: Any = None,
+    reason_code: str | None = None,
+    message: Any = None,
+    before: Any = None,
+    after: Any = None,
+    metadata: dict | None = None,
+    request=None,
+    correlation_id: Any = None,
+    strict: bool = False,
+    agent_id: str | None = None,
+    verified_run=None,
+) -> dict[str, Any]:
+    """Write the row of one finished operation: it worked, it was refused, or it failed (1.18.65, capability core.audit_outcome 1.0.0).
+
+    ``action`` is the action the module declares for the operation (add, modify, ...); the module never passes a Core-only action.
+
+    * ``success`` writes ``action`` as the row's action. ``reason_code`` is not allowed.
+    * ``refused`` writes the action ``deny`` with ``metadata.reason_code`` and ``metadata.declared_action``. The existing deny-row rules
+      decide who may have it written (a server or core module for a person with none of its permissions, with the module's own code as
+      the verified caller).
+    * ``failed`` writes the declared ``action`` with ``metadata.result`` ``failed``, ``metadata.reason_code`` and ``metadata.declared_action``.
+      The actor authority is checked against ``action``. The Core-only ``custom:operation-failed`` is never written from here, and a module
+      cannot pass it to ``record()``.
+
+    ``reason_code`` (required for refused and failed) must match ``^[a-z][a-z0-9_-]{0,63}$`` or AuditContractError is raised. Message and
+    metadata pass the existing size limits and a secret scrubber first. Invalid input is a contract error and is always raised. When the
+    actor may not have the row written (a premium module, a person the rules refuse) nothing is written and the answer is
+    ``{"recorded": False, "error": "actor_not_allowed"}``: never an exception into a 403 or 500 path. Persistence errors follow
+    ``record()``: logged and ``recorded`` False, raised as AuditWriteError only with ``strict=True``. The answer also carries ``outcome``.
+    """
+    outcome, declared, object_type, _code, clean_message, clean_metadata = _outcome_arguments(outcome, action, object_type, reason_code, message, metadata)
+    agent_id = _checked_agent_id(agent_id)
+    before = _bounded_value(before, "before")
+    after = _bounded_value(after, "after")
+    return _write_outcome(
+        outcome=outcome, declared=declared, object_type=object_type, clean_message=clean_message, clean_metadata=clean_metadata, actor=actor,
+        module_id=module_id, object_id=object_id, before=before, after=after, request=request, correlation_id=correlation_id, strict=strict,
+        agent_id=agent_id, verified_run=verified_run,
+    )
+
+
+class AuditedChange:
+    """What ``audited_change`` hands to the ``with`` block, and what it holds afterwards.
+
+    ``after``, ``metadata`` and ``message`` start with the values the module passed and may be changed inside the block; the success row
+    is written from them when the block ends. ``outcome`` is ``success`` or ``failed`` once the block has ended, ``row`` is the answer of
+    the write, and ``durable`` is False when the caller itself runs inside an outer transaction (``connection.in_atomic_block``) that may
+    still roll back, so a failed row written here can be lost with that outer transaction.
+    """
+
+    def __init__(self, *, durable: bool, after: Any, metadata: dict | None, message: Any):
+        self.durable = durable
+        self.after = after
+        self.metadata = metadata
+        self.message = message
+        self.outcome: str | None = None
+        self.row: dict[str, Any] | None = None
+
+    @property
+    def recorded(self) -> bool:
+        return bool(self.row and self.row.get("recorded"))
+
+
+class _AuditedChangeBlock:
+    """The context manager behind ``audited_change``. A class, not a generator: the verified-caller check walks the call stack, and a
+    ``contextlib`` frame between audit.py and the module would read as a library caller and refuse a legitimate row."""
+
+    def __init__(self, *, actor, module_id, action, object_type, object_id, request, message, before, after, metadata, correlation_id,
+                 strict, agent_id, verified_run, failure_reason_code):
+        # Validated before the change runs, so a wrong argument never leaves a change half done.
+        _outcome_arguments("success", action, object_type, None, message, metadata)
+        _outcome_arguments("failed", action, object_type, failure_reason_code, message, metadata)
+        self._agent_id = _checked_agent_id(agent_id)
+        self._before = _bounded_value(before, "before")
+        self._after = after
+        self._args = dict(actor=actor, module_id=module_id, action=action, object_type=object_type, object_id=object_id,
+                          request=request, correlation_id=correlation_id, verified_run=verified_run)
+        self._metadata, self._message, self._strict = metadata, message, strict
+        self._failure_reason_code = failure_reason_code
+        self._atomic = None
+        self.change: AuditedChange | None = None
+
+    def _write(self, outcome: str, *, reason_code: str | None, strict: bool) -> dict[str, Any]:
+        change = self.change
+        message = change.message if outcome == "success" else self._message
+        metadata = change.metadata if outcome == "success" else self._metadata
+        args = self._args
+        _, declared, object_type, _code, clean_message, clean_metadata = _outcome_arguments(
+            outcome, args["action"], args["object_type"], reason_code, message, metadata)
+        return _write_outcome(
+            outcome=outcome, declared=declared, object_type=object_type, clean_message=clean_message, clean_metadata=clean_metadata,
+            actor=args["actor"], module_id=args["module_id"], object_id=args["object_id"], before=self._before,
+            after=_bounded_value(change.after, "after") if outcome == "success" else self._after, request=args["request"],
+            correlation_id=args["correlation_id"], strict=strict, agent_id=self._agent_id, verified_run=args["verified_run"],
+        )
+
+    def __enter__(self) -> AuditedChange:
+        from django.db import connection, transaction
+
+        self.change = AuditedChange(durable=not bool(connection.in_atomic_block), after=self._after, metadata=self._metadata, message=self._message)
+        self._atomic = transaction.atomic()  # a savepoint when the caller is already inside a transaction
+        self._atomic.__enter__()
+        return self.change
+
+    def __exit__(self, exc_type, exc, tb):
+        atomic, self._atomic = self._atomic, None
+        if exc_type is None:
+            try:
+                # The success row is part of the change: it commits or rolls back with it.
+                self.change.row = self._write("success", reason_code=None, strict=self._strict)
+                self.change.outcome = "success"
+            except BaseException:
+                atomic.__exit__(*sys.exc_info())
+                self._write_failed()
+                raise
+            try:
+                atomic.__exit__(None, None, None)
+            except BaseException:
+                # The commit itself failed: the change and its success row are gone.
+                self.change.outcome = "failed"
+                self._write_failed()
+                raise
+            return False
+        # The change raised: roll it back first, then write the failed row outside the rolled-back block so it survives.
+        atomic.__exit__(exc_type, exc, tb)
+        if isinstance(exc, Exception):
+            self._write_failed()
+        return False  # the exception goes on unchanged
+
+    def _write_failed(self) -> None:
+        self.change.outcome = "failed"
+        try:
+            # Never strict here: the change's own exception is the one the caller must see, and the change is already undone.
+            self.change.row = self._write("failed", reason_code=self._failure_reason_code, strict=False)
+        except Exception:
+            logger.exception("Tec-Tac audit failed row could not be written for module %s", self._args["module_id"])
+            self.change.row = {"recorded": False, "error": "audit_write_failed", "outcome": "failed"}
+
+
+def audited_change(
+    *,
+    actor,
+    module_id: str,
+    action: str,
+    object_type: str,
+    object_id: Any,
+    request=None,
+    message: Any = None,
+    before: Any = None,
+    after: Any = None,
+    metadata: dict | None = None,
+    correlation_id: Any = None,
+    strict: bool = False,
+    agent_id: str | None = None,
+    verified_run=None,
+    failure_reason_code: str = "operation_failed",
+) -> _AuditedChangeBlock:
+    """Run a module's change in its own transaction and audit it (1.18.65, capability core.audit_outcome 1.0.0)::
+
+        with audit.audited_change(actor=user, module_id="mymodule", action="modify", object_type="widget", object_id=widget.pk) as change:
+            widget.save()
+            change.after = {"name": widget.name}
+
+    The rule, in one line: a refusal or failure row survives the rollback of the change it describes; a success row never outlives its change.
+
+    * The block runs inside ``transaction.atomic()`` (a savepoint when the caller is already in a transaction).
+    * Normal exit: the success row is written inside that block, so it commits or rolls back with the change.
+    * An exception: the change is rolled back, then a failed row (the declared action, metadata.result failed) is written after the block is left (so it is not rolled back
+      with it) and the exception is raised again unchanged. ``failure_reason_code`` is its reason code.
+    * ``change.durable`` is False when the caller is itself inside an outer transaction that may still roll back: the failed row can then be
+      lost with it, and the module knows.
+    * Persistence errors follow ``record()``: logged and ``change.row["recorded"]`` False; ``strict=True`` raises AuditWriteError from the
+      success row (which rolls the change back). The failed row is never strict, so the change's own exception is the one the caller sees.
+    * An actor the module's rules do not allow writes nothing and gets ``recorded`` False, error ``actor_not_allowed``.
+    """
+    return _AuditedChangeBlock(
+        actor=actor, module_id=module_id, action=action, object_type=object_type, object_id=object_id, request=request, message=message,
+        before=before, after=after, metadata=metadata, correlation_id=correlation_id, strict=strict, agent_id=agent_id,
+        verified_run=verified_run, failure_reason_code=failure_reason_code,
+    )
+
+
+class AuditOutcomeProvider:
+    """Backend public contract ``core.audit_outcome`` (1.18.65): the two outcome helpers. Lives in audit.py so the verified-caller frame
+    walk, which skips this file's frames, still finds the module that called it."""
+
+    def record_outcome(self, *, actor, module_id: str, **event):
+        return record_outcome(actor=actor, module_id=module_id, **event)
+
+    def audited_change(self, *, actor, module_id: str, **event):
+        return audited_change(actor=actor, module_id=module_id, **event)
+
+
+_OUTCOME_PROVIDER = AuditOutcomeProvider()
+AUDIT_OUTCOME_CAPABILITY_ID = "core.audit_outcome"
+AUDIT_OUTCOME_VERSION = "1.0.0"
+AUDIT_OUTCOME_OPERATIONS = ("record_outcome", "audited_change")
+
+
+def register_core_audit_outcome_capability():
+    from .capabilities import register_capability
+
+    return register_capability(
+        id=AUDIT_OUTCOME_CAPABILITY_ID,
+        module_id="core",
+        version=AUDIT_OUTCOME_VERSION,
+        provider=_OUTCOME_PROVIDER,
+        description="Audit rows for a success, a refusal and a failure, and a change block whose failure row survives its rollback.",
+        operations=AUDIT_OUTCOME_OPERATIONS,
+        metadata={
+            "id": AUDIT_OUTCOME_CAPABILITY_ID,
+            "version": AUDIT_OUTCOME_VERSION,
+            "namespace": "tec_tac.audit",
+            "operations": list(AUDIT_OUTCOME_OPERATIONS),
+            "requires_framework": ">=1.18.65",
+            "rule": "A refusal or failure row survives the rollback of the change it describes; a success row never outlives its change.",
+            "notes": "No new table. Existing audit.record and every existing row shape are unchanged.",
+        },
+    )
 
 
 class AuditProvider:

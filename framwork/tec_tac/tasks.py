@@ -8,6 +8,7 @@ from django.utils import timezone
 from tacticalrmm.celery import app
 
 from .models import TecTacScheduleRun
+from .job_outcome import JobOutcome
 from .scheduler_completion import PendingCompletion, park_pending_run
 from .scheduler_run_context import issue_run_context
 from .capabilities import capability_status, CapabilityDisabled, CapabilityUnavailable, CapabilityVersionMismatch, CapabilityUnhealthy
@@ -107,6 +108,32 @@ def _retryable(exc) -> bool:
     return True
 
 
+def _settle_job_outcome(run, outcome: JobOutcome):
+    """1.18.65 (core.job_outcome): a handler returned a JobOutcome. done ends the run succeeded with the outcome as its result. failed ends it
+    failed with error_type JobFailed. unknown ends it failed with error_type OutcomeUnknown (the Scheduler has no unknown status), so it is
+    never shown as success. Neither is retried: a second send after an unknown one could duplicate it. The message is stored as the error."""
+    with transaction.atomic():
+        current = TecTacScheduleRun.objects.select_for_update().get(pk=run.pk)
+        if current.status != TecTacScheduleRun.Status.RUNNING:
+            return f"run no longer active: {current.status}"
+        current.finished_at = timezone.now()
+        if outcome.state == "done":
+            current.status = TecTacScheduleRun.Status.SUCCEEDED
+            current.result = outcome.as_dict()
+            fields = ["status", "result", "finished_at"]
+        else:
+            current.status = TecTacScheduleRun.Status.FAILED
+            current.error = outcome.message
+            current.error_type = "JobFailed" if outcome.state == "failed" else "OutcomeUnknown"
+            current.result = outcome.as_dict()
+            fields = ["status", "result", "error", "error_type", "finished_at"]
+        current.save(update_fields=fields)
+        if current.schedule_id:
+            current.schedule.last_run_at = current.finished_at
+            current.schedule.save(update_fields=["last_run_at", "updated_at"])
+    return outcome.as_dict()
+
+
 # 1.17.110: explicit soft and hard limits. Tactical 1.6.1 starts its worker with --soft-time-limit=14100, and a task that sets no
 # soft limit inherits it, so a run longer than 3 h 55 min would be cut. These defaults cover the longest action (604 800 seconds);
 # _queue_run sends the limits for the action it queues (soft = timeout + 240, hard = timeout + 300).
@@ -189,6 +216,8 @@ def execute_schedule_run(self, run_id: str):
             # 1.17.61: "started, finished later". Core keeps the run RUNNING (never SUCCEEDED), does not touch last_run_at and does not
             # retry. complete_pending_run, or the tick for a server-maintenance job, ends it. Anything else returned is as before.
             return park_pending_run(run, result, module_id=module_id)
+        if type(result) is JobOutcome:
+            return _settle_job_outcome(run, result)
         with transaction.atomic():
             current = TecTacScheduleRun.objects.select_for_update().get(pk=run.pk)
             if current.status != TecTacScheduleRun.Status.RUNNING:

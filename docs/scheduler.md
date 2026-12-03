@@ -548,3 +548,7 @@ Since 1.17.110 Core sets both limits itself, so the worker default never applies
 ## Reading the next run of an action (Core 1.17.115)
 
 A module can ask when one of its scheduled actions next runs with `tec_tac.scheduler.next_run_for_action(module_id, action_id)`. It returns the earliest next time and the number of live schedules, never their names, owners or targets. Disabled, paused, orphaned and finished one-time schedules are left out. See `docs/module-scheduling.md`.
+
+## A handler may return a job outcome (Core 1.18.65)
+
+A handler may return a `tec_tac.job_outcome.JobOutcome` (`done`, `failed` or `unknown`). `done` ends the run succeeded with the outcome as its result. `failed` ends it failed with `error_type` `JobFailed`. `unknown` ends it failed with `error_type` `OutcomeUnknown`, because the Scheduler has no unknown status, and it is never shown as success. Neither is retried: a second send after an unknown one could duplicate it. A handler that returns a dict or a `PendingCompletion` behaves exactly as before. See `docs/job-outcome.md`.

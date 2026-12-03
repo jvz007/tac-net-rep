@@ -364,3 +364,9 @@ A provider should still not call another capability's status from its health cal
 `core.result_checks` 1.0.0 (Core 1.18.44, `register_reader()` and `start()`): follow a bulk run after the page is closed and tell the person once when the results are in. States and exit codes only, no output text; the reader runs as the person; only the reader's own module may start a check. See `docs/result-checks.md`.
 
 `core.client_address` 1.0.0 (Core 1.18.6, additive, read-only `client_address(request)`): the address of a request as Core itself resolves it, with Core's own trusted proxy list and no policy argument. An empty string means unknown, and the consumer refuses. Needs framework >=1.18.6. See `docs/client-address.md`.
+
+`core.stored_scope` 1.0.0 (Core 1.18.65, additive: `require_stored_scope`, `stored_scope_allowed`, `require_row_in_scope`): checks that a person may still use the client, site or endpoint a module's own stored row names. The ids come from the stored row, never a request body. A missing and an out-of-scope record raise the same refusal. Needs framework >=1.18.65. See `docs/stored-scope.md`.
+
+`core.audit_outcome` 1.0.0 (Core 1.18.65, additive: `record_outcome`, `audited_change` in `tec_tac.audit`): one audit row for a success, a refusal (`deny`) and a failure (the declared action with `metadata.result` `failed`). A refusal or failure row survives the rollback of the change it describes; a success row never outlives its change. Needs framework >=1.18.65. See `docs/audit-outcome.md`.
+
+`core.job_outcome` 1.0.0 (Core 1.18.65, additive: `done`, `failed`, `unknown`, `from_exception`, `settle`): a job ends done, failed or unknown. A Scheduler handler that returns a `JobOutcome` ends its run succeeded or failed, never retried; unknown is stored as a failed run with `error_type` `OutcomeUnknown`. Needs framework >=1.18.65. See `docs/job-outcome.md`.

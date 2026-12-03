@@ -263,6 +263,43 @@ def site_target_ids_in_scope(*, user, site_ids) -> set[int]:
     )
 
 
+def site_client_ids(*, site_ids) -> dict[int, int]:
+    """``{site id: its real client id}`` for the sites among ``site_ids`` that exist, from one query (1.18.65, tec_tac.stored_scope).
+
+    No scope decision: it answers what Tactical's table says, so a caller can compare a stored client id with the real one.
+    """
+    wanted = {int(value) for value in site_ids if int(value) > 0}
+    if not wanted:
+        return {}
+    _, Site, _ = _models()
+    return {int(pk): int(client_id) for pk, client_id in Site.objects.filter(pk__in=wanted).values_list("pk", "client_id")}
+
+
+def agent_location(*, identifier) -> dict[str, int | str] | None:
+    """Where one endpoint really lives: ``{agent_id, site_id, client_id}``, or None when no endpoint has that identifier (1.18.65).
+
+    ``identifier`` is the canonical ``agent_id`` or the database number, like the other agent helpers read it. An identifier that names
+    two different endpoints (a number that is one agent's pk and another's ``agent_id``) raises ``TacticalResourceAdapterError``, so the
+    caller fails closed. No scope decision. Two small indexed reads: the endpoint, then its site's client.
+    """
+    token = str(identifier).strip()
+    if not token:
+        return None
+    numeric = {int(token)} if token.isdigit() and 0 < int(token) < 2**63 else set()
+    _, _, Agent = _models()
+    rows = list(Agent.objects.filter(Q(agent_id=token) | Q(pk__in=numeric)).values_list("pk", "agent_id", "site_id"))
+    matches = {(int(pk), str(agent_id), int(site_id)) for pk, agent_id, site_id in rows if str(agent_id) == token or str(pk) == token}
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise TacticalResourceAdapterError(f"Endpoint identifier {token!r} is ambiguous; use the canonical agent_id.")
+    _, agent_id, site_id = next(iter(matches))
+    client_id = site_client_ids(site_ids=[site_id]).get(site_id)
+    if client_id is None:
+        return None
+    return {"agent_id": agent_id, "site_id": site_id, "client_id": client_id}
+
+
 def canonical_agent_target_ids(*, identifiers) -> list[str]:
     """Resolve endpoint PK/agent_id aliases globally to canonical agent_id values.
 
