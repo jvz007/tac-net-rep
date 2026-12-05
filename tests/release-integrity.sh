@@ -122,6 +122,7 @@ python3 "${ROOT}/tests/stored-scope-1.18.65.py"
 python3 "${ROOT}/tests/audit-outcome-1.18.65.py"
 python3 "${ROOT}/tests/job-outcome-1.18.65.py"
 python3 "${ROOT}/tests/server-maintenance-action-limit-1.18.66.py"
-python3 "${ROOT}/tests/version-1.18.66.py"
+python3 "${ROOT}/tests/user-directory-1.18.67.py"
+python3 "${ROOT}/tests/version-1.18.67.py"
 
 echo "[TEST] PASS release integrity ${VERSION}"

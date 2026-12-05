@@ -231,6 +231,14 @@ class TecTacFrameworkConfig(AppConfig):
         except Exception:
             logger.exception("Tec-Tac core.job_outcome capability could not be registered")
 
+        # 1.18.67: the people directory a module calls instead of reading the user model (core.user_directory). Its own try block.
+        try:
+            from .user_directory import register_core_user_directory_capability
+
+            register_core_user_directory_capability()
+        except Exception:
+            logger.exception("Tec-Tac core.user_directory capability could not be registered")
+
         # 1.18.56: the capability a module uses to take a request from the Engineer Console (core.console_session). Its own try block: a fault is
         # logged and never stops start-up.
         try:
