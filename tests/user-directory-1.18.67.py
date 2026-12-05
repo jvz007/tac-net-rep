@@ -10,8 +10,8 @@ Covered: the caller rule (hadedaremote passes; another verified module and an un
 module's permission, an unregistered string and a missing permission are refused; a non-global service context, a service actor naming
 another module and an unauthenticated user are refused; inactive, installer, agent and dashboard-blocked people never appear;
 paging (150 people give 100 rows and has_more, a page size of 500 is clamped, the last page has has_more false); search is case-insensitive over
-username, first and last name; ids (101 ids, a text id and a bool are InvalidInput); exactly the eight row keys; one query per call with the role
-name in it; a fault in the registry or the database refuses and returns no rows; the real capabilities.py registers core.user_directory 1.0.0;
+username, first and last name; ids (101 ids, a text id and a bool are InvalidInput); exactly the eight row keys; one query for the people read with the role
+name in it (the person path adds a few small authority reads before it, counted in the 1.18.68 test); a fault in the registry or the database refuses and returns no rows; the real capabilities.py registers core.user_directory (1.0.1 since 1.18.68, the 1.18.68 test checks the number);
 contracts.py lists the three operations and says people are not client-scoped.
 """
 from __future__ import annotations
@@ -120,7 +120,8 @@ def _has(user, code):
     return bool(user.is_superuser) or code in user.perms
 
 
-mod("tec_tac.rbac", registered_permissions=_registered, has_extension_permission=_has)
+# 1.18.68: the person path also asks Tactical's can_list_accounts; this 1.18.67 test grants it to everyone, the 1.18.68 test covers the refusal
+mod("tec_tac.rbac", registered_permissions=_registered, has_extension_permission=_has, has_tactical_permission=lambda user, flag: True)
 mod("tec_tac.caller_identity", calling_module_for_core_provider=lambda **kw: SimpleNamespace(module_id=STATE["caller"]) if STATE["caller"] else None)
 mod("tec_tac.module_state", ModuleStateError=RuntimeError, is_enabled=lambda *a, **k: True, version_satisfies=lambda *a, **k: True)
 mod("tec_tac.registry", RegistryError=KeyError, get_plugin=lambda *a, **k: (_ for _ in ()).throw(KeyError("none")))
@@ -274,7 +275,7 @@ refused(lambda: ud.search_people(context=ctx(holder), permission=PERM, search=5)
 must(len(ud.search_people(context=ctx(holder), permission=PERM, search="x" * 100)["data"]) == 0, "100 characters is allowed")
 must(len(ud.search_people(context=ctx(holder), permission=PERM, search=None)["data"]) == 4, "no search lists everyone eligible")
 
-# ---- one query per call, the role name included
+# ---- one query for the people read, the role name included
 for call in (lambda: ud.search_people(context=ctx(holder), permission=PERM), lambda: ud.search_people(context=ctx(holder), permission=PERM, search="a"),
              lambda: ud.get_person(1, context=ctx(holder), permission=PERM), lambda: ud.get_people([1, 2, 3], context=ctx(holder), permission=PERM),
              lambda: ud.search_people(context=service)):
@@ -311,11 +312,11 @@ for fn in (ud.search_people, ud.get_person, ud.get_people):
     must(params["context"].kind is inspect.Parameter.KEYWORD_ONLY and params["permission"].kind is inspect.Parameter.KEYWORD_ONLY, fn.__name__)
     must(not {"request", "body", "caller", "caller_id", "module_id"} & set(params), "the module cannot name its own identity: " + fn.__name__)
 
-# ---- the real capabilities.py registers core.user_directory 1.0.0
+# ---- the real capabilities.py registers core.user_directory
 ud.register_core_user_directory_capability()
 must(caps.has_capability("core.user_directory"), "has_capability is true")
 meta = ud.user_directory_contract_metadata()
-must(meta["id"] == "core.user_directory" and meta["version"] == "1.0.0" and meta["requires_framework"] == ">=1.18.67", meta)
+must(meta["id"] == "core.user_directory" and meta["version"] == "1.0.1" and meta["requires_framework"] == ">=1.18.67", meta)
 must(meta["callers"] == ["hadedaremote"] and meta["operations"] == ["search_people", "get_person", "get_people"] and meta["row_fields"] == list(ud.ROW_FIELDS), meta)
 must({"limits", "errors"} <= set(meta) and meta["limits"]["page_size"] == 100 and meta["limits"]["ids_per_call"] == 100, meta)
 
@@ -326,7 +327,7 @@ for name in ("search_people", "get_person", "get_people"):
     must(f'"import_path": "tec_tac.user_directory",\n        "name": "{name}"' in contracts_text.replace("\r\n", "\n"), name)
 must(contracts_text.count('"area": "user-directory"') == 3, "three operation entries")
 must("People are not client-scoped in Core today" in contracts_text, "the contract says people are not client-scoped")
-must("core.user_directory 1.0.0 (tec_tac.user_directory" in contracts_text, "the shared helpers note names it")
+must("core.user_directory 1.0.1 (tec_tac.user_directory" in contracts_text, "the shared helpers note names it")
 apps_text = (PKG / "apps.py").read_text(encoding="utf-8")
 must("register_core_user_directory_capability()" in apps_text and "core.user_directory capability could not be registered" in apps_text, "apps.py registers it in its own try block")
 doc = (ROOT / "docs" / "user-directory.md").read_text(encoding="utf-8")

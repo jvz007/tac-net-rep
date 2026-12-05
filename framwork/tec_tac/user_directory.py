@@ -1,4 +1,4 @@
-"""People directory for modules (Core 1.18.67, capability ``core.user_directory`` 1.0.0).
+"""People directory for modules (Core 1.18.67, capability ``core.user_directory`` 1.0.1 since 1.18.68).
 
 A module that needs to show or pick a person (a name in a list, an owner of a row) used to read Django's user model itself. This is
 the one read path instead, so no module touches the user table, and no field Core does not name can leak.
@@ -13,14 +13,18 @@ Core decides, whoever calls and whatever the module says:
 * The caller is an enabled module named in CALLERS, verified from the call stack (AD-26, AD-31). A module cannot add itself and the
   refusal does not say who is on the list.
 * Authority has two paths only. A signed-in, active, non-installer person who holds ``permission``, which must be a permission the
-  caller's own manifest registers (it starts with ``<caller id>.``); Core's permissions and another module's are refused. Or the
+  caller's own manifest registers (it starts with ``<caller id>.``); Core's permissions and another module's are refused. Since 1.18.68
+  that person also needs Tactical's ``can_list_accounts`` (an effective superuser passes both; an installer user, a user with no role
+  and any lookup failure do not). Or the
   module's own audited global service context (``resources.trusted_service_context(global_access=True)``), whose actor is the caller.
   Core wrote the audit row when that context was made; a read writes no row (module standard 1a).
 * The people listed are the active interactive people: not installer or agent accounts, not blocked from the dashboard (the same set as
   Core's notice recipients).
 * People are not client-scoped in Core today. A row is visible to every holder of the permission whatever client or site the person
   works for. The module checks client and site scope itself for what it does with a row.
-* Every call is one database query. The list reads one row more than the page size, so ``has_more`` needs no COUNT.
+* The people read is one database query, with the role name in it. The person path adds a few small authority reads before it (the role,
+  the module permission, the Tactical flag); the service path adds none. The list reads one row more than the page size, so ``has_more``
+  needs no COUNT.
 
 Any error while reading the registry or the database refuses the call and returns no rows. See docs/user-directory.md.
 """
@@ -36,7 +40,7 @@ from .capabilities import register_capability
 logger = logging.getLogger("tec_tac.user_directory")
 
 CAPABILITY_ID = "core.user_directory"
-CAPABILITY_VERSION = "1.0.0"
+CAPABILITY_VERSION = "1.0.1"
 REQUIRES_FRAMEWORK = ">=1.18.67"
 OPERATIONS = ("search_people", "get_person", "get_people")
 CALLERS = ("hadedaremote",)  # Core decides this list (AD-26 condition 5); a module cannot add itself
@@ -92,7 +96,7 @@ def _verified_caller() -> str:
 
 
 def _denied() -> DirectoryPermissionDenied:
-    return DirectoryPermissionDenied("The user directory needs a signed-in person who holds the module's own permission.")
+    return DirectoryPermissionDenied("The user directory needs a signed-in person who holds the module's own permission and may list accounts.")
 
 
 def _authorize(context: Any, permission: Any, caller: str) -> None:
@@ -114,6 +118,8 @@ def _authorize(context: Any, permission: Any, caller: str) -> None:
         if permission not in rbac.registered_permissions():
             raise _denied()
         if not rbac.has_extension_permission(user, permission):
+            raise _denied()
+        if not rbac.has_tactical_permission(user, "can_list_accounts"):  # 1.18.68: the person path also needs Tactical's account-list flag
             raise _denied()
     except UserDirectoryError:
         raise
@@ -237,7 +243,7 @@ def user_directory_contract_metadata() -> dict:
         "errors": list(ERROR_CODES),
         "row_fields": list(ROW_FIELDS),
         "requires_framework": REQUIRES_FRAMEWORK,
-        "notes": "Read-only. The permission is the caller module's own registered permission. People are not client-scoped in Core today; the module checks client and site scope itself.",
+        "notes": "Read-only. Core reads the people in one query for the people read (the person path adds a few small authority reads before it). The person path needs the caller module's own registered permission and Tactical's can_list_accounts (effective superusers pass); the audited global service context needs neither. People are not client-scoped in Core today; the module checks client and site scope itself.",
     }
 
 
