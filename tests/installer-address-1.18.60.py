@@ -423,8 +423,8 @@ good_ok(fetch(part=part_now()))
 # (d) compare_digest on utf-8 bytes; the anonymous route never writes
 views_src = (APP / "agent_download_views.py").read_text(encoding="utf-8")
 must('hmac.compare_digest(part.encode("utf-8"), stored.encode("utf-8"))' in views_src, "compare_digest on utf-8 bytes")
-part_block = views_src[views_src.index("stored = ad.get_installer_part()"):views_src.index("try:\n            row = ad.load_installer()")]
-must("create=True" not in part_block and ".update(" not in part_block and ".save(" not in part_block and "get_installer_part()" in part_block, "the route's part check only reads")
+part_block = views_src[views_src.index("stored = ad.get_installer_part(slot=slot)"):views_src.index("try:\n            row = ad.load_installer(slot)")]
+must("create=True" not in part_block and ".update(" not in part_block and ".save(" not in part_block and "get_installer_part(slot=slot)" in part_block, "the route's part check only reads")
 reset()
 r = fetch(part="A" * 32)
 must(r.status_code == 404 and CONFIG["row"] is None and CONFIG_WRITES[0] == 0, "an anonymous request creates no row and no part")
@@ -587,7 +587,7 @@ urls_src = (APP / "urls.py").read_text(encoding="utf-8")
 must('path("endpoint-agent/<str:part>/installer.msi", InstallerDownloadView.as_view(), name="tec-tac-endpoint-agent-installer-part")' in urls_src, "part route")
 must("endpoint-agent/installer.msi" not in urls_src, "the fixed route is gone (1.18.61)")
 must('path("system/installer-address/regenerate/", InstallerAddressRegenerateView.as_view()' in urls_src, "regenerate route")
-must(urls_src.count("installer.msi") == 1, "the part route is the only installer route")
+must(urls_src.count("installer.msi") == 1, "the part route (endpoint-agent) is the only installer route; tectac-agent was withdrawn in the 1.18.69 review")
 
 # (l) the part is in no log record, no audit row and no source-level log line
 all_logs = "\n".join(r.getMessage() + " " + str(r.exc_info) for r in LOG_RECORDS)
@@ -604,8 +604,8 @@ must("before=" not in handled and "after=" not in handled and "metadata={\"reaso
 # (m) contract metadata, rows, docs, line endings
 meta = ad.agent_downloads_contract_metadata()
 json.dumps(meta)
-must(ad.CAPABILITY_VERSION == "1.2.0" and meta["version"] == "1.2.0" and meta["requires_framework"] == ">=1.18.37", "capability 1.2.0, top-level requirement unchanged")
-must(meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address"], meta["operations"])
+must(ad.CAPABILITY_VERSION == "1.3.0" and meta["version"] == "1.3.0" and meta["requires_framework"] == ">=1.18.37", "capability 1.2.0, top-level requirement unchanged")
+must(meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address", "agent_api_address"], meta["operations"])
 must(meta["operation_versions"]["installer_address"] == {"added_in": "1.2.0", "requires_framework": ">=1.18.60"}, "installer_address version info")
 must("installer_address" in meta["operations_detail"] and "url" in meta["operations_detail"]["publish_installer"], "detail text")
 must("route" not in meta["installer"] and meta["installer"]["removed_route"]["path"] == "/api/tfd/endpoint-agent/installer.msi" and "removed" in meta["installer"]["removed_route"], "the fixed route is marked removed")
@@ -617,7 +617,7 @@ for name in ("publish_installer", "unpublish_installer"):
 registered = []
 H.stub("tec_tac.capabilities", register_capability=lambda **kw: registered.append(kw) or kw)
 ad.register_core_agent_downloads_capability()
-must(registered[0]["version"] == "1.2.0" and "installer_address" in registered[0]["operations"] and hasattr(registered[0]["provider"], "installer_address"), "registered with the new operation")
+must(registered[0]["version"] == "1.3.0" and "installer_address" in registered[0]["operations"] and hasattr(registered[0]["provider"], "installer_address"), "registered with the new operation")
 reset()
 must(registered[0]["provider"].installer_address(module_id=MODULE)["outcome"] == "ok", "the provider forwards installer_address")
 contracts_tree = ast.parse((APP / "contracts.py").read_bytes().decode("utf-8"))

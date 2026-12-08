@@ -203,7 +203,7 @@ from .lazy_patterns import lazy_pattern
 logger = logging.getLogger("tec_tac.tactical_operations")
 
 CAPABILITY_ID = "core.tactical_operations"
-CAPABILITY_VERSION = "1.18.0"  # 1.18.34: chunk refusal rows, failed end rows, read_binary_body checks first (no new key, stays 1.18.0); 1.18.33: binary_body, binary_response and audit.transfer (file transfers), read_binary_body; 1.18.30: route kind uuid, path_query_params (4096-character path values), route owners agents/{}/files and file-browser-defaults; 1.17.58: <list>_changed marker next to audit_list_masks; 1.17.52: audit_list_masks (names and *** for a list's keys) and scope names_object; 1.17.45: audit.action_by_body, a nested body scope source (body:<field>.<key>), object_id on early core_refused rows; 1.17.44: audit.object_id (a declared literal object id); 1.17.43: audit.secret_fields and metadata.object_count
+CAPABILITY_VERSION = "1.19.0"  # 1.18.69: the named exception agents/installer/ for unified-agents (AD-88), refusal code operation_caller_not_verified; 1.18.34: chunk refusal rows, failed end rows, read_binary_body checks first (no new key, stays 1.18.0); 1.18.33: binary_body, binary_response and audit.transfer (file transfers), read_binary_body; 1.18.30: route kind uuid, path_query_params (4096-character path values), route owners agents/{}/files and file-browser-defaults; 1.17.58: <list>_changed marker next to audit_list_masks; 1.17.52: audit_list_masks (names and *** for a list's keys) and scope names_object; 1.17.45: audit.action_by_body, a nested body scope source (body:<field>.<key>), object_id on early core_refused rows; 1.17.44: audit.object_id (a declared literal object id); 1.17.43: audit.secret_fields and metadata.object_count
 AUDIT_HEADER = "X-Tec-Tac-Audit"
 AUDIT_RECORDED = "recorded"
 AUDIT_NOT_RECORDED = "not-recorded"
@@ -307,6 +307,7 @@ MESSAGES = {
     "scope_unrestricted_required": "This operation needs access to all clients and sites. Ask an administrator to change your role's scope.",
     "body_selector_mismatch": "The request does not match this operation. Check the fields you sent.",
     "server_only": "This operation can only be run by a module on the server, not from the browser.",
+    "caller_not_verified": "This operation can only be run by the module that declared it.",
 }
 DENY_MESSAGES = {
     "permission_denied": "Core refused a Tactical operation: the signed-in user's Tactical role lacks a required permission.",
@@ -316,6 +317,7 @@ DENY_MESSAGES = {
     "body_selector_mismatch": "Core refused a Tactical operation: the request body does not match the operation that was named.",
     "tactical_denied": "Tactical refused an operation that Core ran for the signed-in user.",
     "server_only": "Core refused a Tactical operation: it is declared server-only and was called from the browser route.",
+    "caller_not_verified": "Core refused a Tactical operation: the calling code is not the module that declared it.",
 }
 FAILED_MESSAGE = "Tactical refused this change (HTTP {status}); nothing was changed."
 # 1.17.21: Core's own refusal before dispatch. A fixed Core text; the code is one of CORE_REFUSAL_ROW_CODES, never caller text.
@@ -517,17 +519,35 @@ _ROW_LOOKUPS: dict[tuple[str, str], Any] = {}
 
 # ----------------------------------------------------------------------------------------------- registration
 
-def _forbidden_route(parts: list[str]) -> bool:
-    """True when the concrete or templated path segments reach a route Core owns or an agent-facing one."""
+# 1.18.69 (AD-88, Johan, 8 December 2026): Tactical's install-token route agents/installer/ is opened to ONE module, unified-agents, for its own
+# Tec-Tac Agent, the way core/codesign is Licensing's (AD-16). For everyone else, and for every other caller of _forbidden_route
+# (system_commands, the before read), it stays forbidden. Only the literal route with no parameter is allowed, and only for that module.
+INSTALLER_TOKEN_MODULE = "unified-agents"
+INSTALLER_TOKEN_ROUTE = ("agents", "installer")
+INSTALLER_TOKEN_PERMISSION = "can_install_agents"
+
+
+def _is_installer_token_route(segments: tuple) -> bool:
+    """True for the exact route agents/installer/ built from literal segments only (no parameter)."""
+    return len(segments) == 2 and all(seg[0] == "lit" for seg in segments) and tuple(seg[1].lower() for seg in segments) == INSTALLER_TOKEN_ROUTE
+
+
+def _forbidden_route(parts: list[str], allow_installer_token: bool = False) -> bool:
+    """True when the concrete or templated path segments reach a route Core owns or an agent-facing one.
+
+    ``allow_installer_token`` (1.18.69) is passed only by registration and dispatch of an operation of unified-agents whose route is made of the
+    literal segments agents/installer: it lifts the refusal of that one route and nothing else."""
     if not parts:
         return True
+    if allow_installer_token and tuple(part.lower() for part in parts) == INSTALLER_TOKEN_ROUTE:
+        return False
     first = parts[0].lower()
     if first in FORBIDDEN_FIRST_SEGMENTS or any(first.startswith(prefix) for prefix in FORBIDDEN_FIRST_PREFIXES):
         return True
     return len(parts) >= 2 and (first, parts[1].lower()) in FORBIDDEN_FIRST_TWO
 
 
-def _parse_route(route: Any) -> tuple[tuple, bool]:
+def _parse_route(route: Any, module_id: Any = None) -> tuple[tuple, bool]:
     if not isinstance(route, str) or not route.strip():
         raise TacticalOperationRegistrationError("route is required.")
     if route != route.strip() or len(route) > _MAX_ROUTE_LENGTH:
@@ -559,9 +579,10 @@ def _parse_route(route: Any) -> tuple[tuple, bool]:
                 raise TacticalOperationRegistrationError(f"route segment {part!r} is not allowed.")
             segments.append(("lit", part))
     literal_parts = [seg[1] if seg[0] == "lit" else "{}" for seg in segments]
-    if _forbidden_route(literal_parts):
+    if _forbidden_route(literal_parts, allow_installer_token=module_id == INSTALLER_TOKEN_MODULE):
         raise TacticalOperationRegistrationError(
-            "route is Core's own or agent-facing (accounts/, api/tfd/, api/v3/, api/v4/, _allauth/, logout, logoutall, v2/, agents/installer)."
+            "route is Core's own or agent-facing (accounts/, api/tfd/, api/v3/, api/v4/, _allauth/, logout, logoutall, v2/, agents/installer; "
+            "agents/installer/ is opened to unified-agents only)."
         )
     return tuple(segments), trailing
 
@@ -626,6 +647,8 @@ _ROUTE_OWNER_RULES = (
     # 1.18.30 (Johan, 21 November 2026): the file browser (Tactical 1.6.1) is Remote Background's, like processes and registry.
     (("agents", "{}", "files"), ("remote-background",)),
     (("agents", "{}", "file-browser-defaults"), ("remote-background",)),
+    # 1.18.69 (AD-88): the install token route is the Tec-Tac Agent's own, declared by the server module unified-agents (a named exception, like core/codesign).
+    (("agents", "installer"), ("unified-agents",)),
     (("agents", "update"), ("agent-management",)),
     (("agents", "versions"), ("agent-management",)),
     (("agents", "bulkrecovery"), ("agent-management",)),
@@ -657,7 +680,7 @@ ROUTE_OWNERS: dict[tuple, frozenset] = {prefix: frozenset(owners) for prefix, ow
 # Tactical's code-signing route (AD-16, AD-17). A module that replaces a core module is not listed here: since 1.17.9
 # (AD-20) Core asks module_replacement whether the replacement is honoured right now, and the replacement then joins
 # the owners of every rule the replaced core module owns, and of no other.
-CATEGORY_EXCEPTIONS: frozenset = frozenset({("licensing", ("core", "codesign"))})
+CATEGORY_EXCEPTIONS: frozenset = frozenset({("licensing", ("core", "codesign")), ("unified-agents", ("agents", "installer"))})
 
 
 def _honoured_pairs() -> dict[str, str]:
@@ -690,7 +713,11 @@ def _owners_for_rule(rule: tuple, pairs: dict[str, str] | None = None) -> frozen
 
 # Rules that name one Tactical route and not a family of routes below a prefix: only a path of exactly that length
 # lands on them. webvnc is agents/<id>/<port>/webvnc/, so agents/<id>/eventlog/webvnc/<days>/ is the eventlog route.
-EXACT_RULES: frozenset = frozenset({("agents", "{}", "{}", "webvnc")})
+EXACT_RULES: frozenset = frozenset({("agents", "{}", "{}", "webvnc"), ("agents", "installer")})
+
+# 1.18.69: rules a plain {param} value is never expanded into. A value "installer" in agents/{x}/ is refused at dispatch (the route stays
+# forbidden for every parameter), so a template such as agents/{x}/ registers exactly as before; only the literal route lands on this rule.
+_PARAM_EXEMPT_RULES: frozenset = frozenset({("agents", "installer")})
 
 
 def _matching_rule(literal: list[str]) -> tuple | None:
@@ -722,7 +749,7 @@ def _expansion_rules(segments: tuple) -> list[tuple]:
         elif seg[2] in ("agent", "int", "uuid"):
             options.append(["*other*"])
         else:
-            names = {rule[index] for rule in ROUTE_OWNERS if len(rule) > index and rule[index] != "{}"}
+            names = {rule[index] for rule in ROUTE_OWNERS if len(rule) > index and rule[index] != "{}" and rule not in _PARAM_EXEMPT_RULES}
             options.append(sorted(names) + ["*other*"])
     found: dict[tuple, None] = {}
     for combo in itertools.product(*options):
@@ -1086,6 +1113,34 @@ def _action_for(operation: TacticalOperation, body: Any) -> str:
     return operation.audit_action
 
 
+def _check_installer_token_declaration(owner, verb, server_only, flags, any_flags, selector, scope_specs, module_permission, audit_fields, lists,
+                                       object_field, before) -> None:
+    """The extra registration rules of agents/installer/ (1.18.69, AD-88). The answer holds the install token, so the operation must be narrow:
+    the one owner, POST, server-only, only Install agents, only the manual method, the person's client and site both checked, a Tec-Tac
+    module permission, and nothing in the audit row that comes from Tactical's answer."""
+    if owner != INSTALLER_TOKEN_MODULE:
+        raise TacticalOperationRegistrationError("agents/installer/ belongs to unified-agents only.")
+    if verb != "POST":
+        raise TacticalOperationRegistrationError("agents/installer/ is a POST operation.")
+    if server_only is not True:
+        raise TacticalOperationRegistrationError("agents/installer/ must be declared server_only=True: its answer holds the install token and never goes to the browser.")
+    if tuple(flags) != (INSTALLER_TOKEN_PERMISSION,) or any_flags:
+        raise TacticalOperationRegistrationError(f"agents/installer/ needs exactly the Tactical flag {INSTALLER_TOKEN_PERMISSION}, and no permissions_any.")
+    if ("installMethod", "equals", "manual") not in selector:
+        raise TacticalOperationRegistrationError("agents/installer/ must declare body_selector installMethod equals 'manual'.")
+    wanted = {("site", "body:site"), ("client", "body:client")}
+    got = {(spec.type, spec.source) for spec in scope_specs if not spec.optional and not spec.type_map and spec.row_lookup is None}
+    if len(scope_specs) != 2 or got != wanted:
+        raise TacticalOperationRegistrationError("agents/installer/ must declare the scope entries {type: site, source: body:site} and {type: client, source: body:client}, both required.")
+    if not isinstance(module_permission, str) or not module_permission.strip():
+        raise TacticalOperationRegistrationError("agents/installer/ must declare a module_permission.")
+    if object_field is not None or before is not None or lists:
+        raise TacticalOperationRegistrationError("agents/installer/ must not read Tactical's answer or a before value into the audit row (audit.object_field, audit.before and audit_lists are refused).")
+    for name in audit_fields:
+        if _SECRET_NAME_RE.search(name) or name in ("cmd", "url"):
+            raise TacticalOperationRegistrationError(f"audit field {name!r} may carry the install token: refused.")
+
+
 def register_tactical_operation(
     id,
     module_id,
@@ -1192,7 +1247,7 @@ def register_tactical_operation(
     verb = str(method or "").strip().upper()
     if verb not in METHODS:
         raise TacticalOperationRegistrationError(f"method must be one of {', '.join(METHODS)}.")
-    segments, trailing = _parse_route(route)
+    segments, trailing = _parse_route(route, owner)
     _check_route_owner(module, segments, route)
 
     flag_pattern = re.compile(r"^can_[a-z0-9_]+$")
@@ -1375,6 +1430,10 @@ def register_tactical_operation(
     action_by_body = _parse_action_by_body(audit.get("action_by_body"), verb, fields, secret_declared, audit_core)
     transfer = _parse_transfer(audit.get("transfer"), verb, params, action_by_body, binary_body)
     selector = _parse_body_selector(body_selector, fields)
+    if _is_installer_token_route(segments):
+        _check_installer_token_declaration(
+            owner, verb, server_only, flags, any_flags, selector, scope_specs, module_permission, audit_fields, lists, object_field, before,
+        )
 
     codename = None
     if module_permission is not None:
@@ -2352,7 +2411,8 @@ def _source_client_ip(source, meta: dict) -> str:
 
 def _concrete_path(operation: TacticalOperation, params: dict[str, str]) -> str:
     parts = [seg[1] if seg[0] == "lit" else params[seg[1]] for seg in operation.segments]
-    if _forbidden_route(parts):
+    allow = operation.module_id == INSTALLER_TOKEN_MODULE and _is_installer_token_route(operation.segments)
+    if _forbidden_route(parts, allow_installer_token=allow):
         raise TacticalOperationError(MESSAGES["not_found"], status=404, code="tactical_operation_not_found")
     return "/" + "/".join(parts) + ("/" if operation.trailing_slash else "")
 
@@ -2884,6 +2944,20 @@ def _clean_audit_before(value: Any) -> dict | None:
     return clean
 
 
+def _installer_token_caller_ok(operation: TacticalOperation) -> bool:
+    """True when the code that called run_tactical_operation is the verified module that declared the install-token operation (1.18.69, AD-88).
+
+    The caller comes from the call stack (core.caller_identity), never from an argument. Core's own frames, an unverifiable caller, a disabled or
+    legacy module and any error are False (fail closed)."""
+    from .caller_identity import calling_module_for_core_provider
+
+    try:
+        identity = calling_module_for_core_provider(provider_file=__file__)
+    except Exception:
+        return False
+    return identity is not None and identity.module_id == operation.module_id == INSTALLER_TOKEN_MODULE
+
+
 def run_tactical_operation(request, module_id, operation_id, params=None, body=None, query=None, upload=None, *,
                            correlation_id=None, audit_before=None, binary_body=None, _via_http_route=False) -> TacticalOperationResult:
     """Run one declared Tactical operation for the signed-in user and audit it. Needs an authenticated request.
@@ -2938,6 +3012,8 @@ def run_tactical_operation(request, module_id, operation_id, params=None, body=N
     hint = _deny_hint(operation, params, body)
     if _via_http_route and operation.server_only:  # 2a. (1.17.19) a server-only operation never runs from the browser route
         raise _refuse(request, operation, "server_only", 403, "operation_server_only", hint, correlation_id, row_extra=early_extra)
+    if _is_installer_token_route(operation.segments) and not _installer_token_caller_ok(operation):  # 2b. (1.18.69, AD-88) only unified-agents' own code
+        raise _refuse(request, operation, "caller_not_verified", 403, "operation_caller_not_verified", hint, correlation_id, row_extra=early_extra)
     _check_caller_rights(request, operation, user, hint, correlation_id, early_meta)  # 3, 4, 4a. (1.18.34: shared with read_binary_body)
 
     # 1.17.22: a core_refused row names an object only after the path parameters were cleaned. 1.17.45: until then it carries the
@@ -3457,6 +3533,30 @@ def tactical_operations_contract_metadata() -> dict[str, Any]:
                 "writes custom:operation-failed and a 204 on a DELETE still writes its success row"
             ),
         ],
+        # 1.18.69 (capability 1.19.0, still major 1, additive): the named exception agents/installer/ for unified-agents (AD-88).
+        "refusal_codes_added_in_1_19_0": ["operation_caller_not_verified (403, a deny row, nothing is sent to Tactical)"],
+        "named_exceptions_added_in_1_19_0": {
+            "unified-agents": {
+                "route": "POST agents/installer/",
+                "why": "AD-88 (Johan, 8 December 2026): the Tec-Tac Agent's Install tab makes its own install token. Agent Management is not changed and still cannot declare this route; every other module is refused it.",
+                "registration": (
+                    "refused unless server_only=True, method POST, permissions exactly ['can_install_agents'] (no permissions_any), body_selector installMethod equals 'manual', "
+                    "scope entries {site, body:site} and {client, body:client} both required, a non-empty module_permission, and no audit.object_field, audit.before, audit_lists "
+                    "or audit field that looks like a secret (or is named cmd or url). Only the literal route agents/installer/ lands on this rule: agents/installer/<x>/ stays "
+                    "forbidden, a plain {x} parameter whose value is 'installer' is 404 at dispatch, and a template such as agents/{x}/ registers for its own owner as before"
+                ),
+                "run": (
+                    "run_tactical_operation checks that the calling code is the verified module unified-agents (from the call stack, core.caller_identity); another module, Core "
+                    "itself or an unverifiable caller gets 403 operation_caller_not_verified, one deny row, and nothing reaches Tactical. The person's own signed-in request is "
+                    "required (no service user), Core re-checks can_install_agents and the client and site scope, and Core's browser route refuses it (operation_server_only)"
+                ),
+                "answer": (
+                    "Tactical's answer {cmd, url} holds the install token. Core relays it to the calling backend in memory only: it is never stored, logged, audited or put in an "
+                    "error text. The success row carries the call (object, client, site, flags) and never the answer; a Tactical 4xx writes custom:operation-failed without "
+                    "Tactical's text"
+                ),
+            },
+        },
         "refusal_row_codes": list(CORE_REFUSAL_ROW_CODES),  # the six AD-19 codes, unchanged; the chunk codes are in chunk_refusal_row_codes
         "audit_actions_core_only": ["deny", OUTCOME_UNKNOWN_ACTION, FAILED_ACTION],
         "refusal_codes_added_in_1_3_0": ["authenticated_request_required", "invalid_correlation_id", "invalid_audit_before"],

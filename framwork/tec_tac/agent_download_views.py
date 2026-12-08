@@ -144,7 +144,9 @@ class AgentDownloadView(APIView):
 _INSTALLER_MASKED_PATH = "/api/tfd/endpoint-agent/<part>/installer.msi"
 
 
-def _unavailable(request) -> HttpResponse:
+
+
+def _unavailable(request, masked: str = _INSTALLER_MASKED_PATH) -> HttpResponse:
     """The one way this route answers a 503 (1.18.61). Django's request logger writes 'Service Unavailable: <request.path>' for every status
     from 500 up, and the path of this route holds the part. response._has_been_logged is the flag that logger checks, so it writes nothing.
     As a second guard the path on the request is replaced by a mask. nginx's access log still holds the real path: the part is an address, not
@@ -154,8 +156,8 @@ def _unavailable(request) -> HttpResponse:
     for target in (request, getattr(request, "_request", None)):
         if target is None:
             continue
-        target.path = _INSTALLER_MASKED_PATH
-        target.path_info = _INSTALLER_MASKED_PATH
+        target.path = masked
+        target.path_info = masked
     return response
 
 
@@ -176,36 +178,39 @@ class InstallerDownloadView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = []
     http_method_names = ["get"]
+    slot = ad.INSTALLER_SLOT  # 1.18.69: the Tec-Tac Agent route is a subclass with its own slot
+    masked_path = _INSTALLER_MASKED_PATH
 
     def get(self, request, part):
+        slot = self.slot
         if et.forwarded_plaintext(_scope(request)):
             return _empty(403)
         if not isinstance(part, str) or ad.INSTALLER_PART_PATTERN.fullmatch(part) is None:
             return _empty(404)
         # One read, a constant-time compare, and the same empty 404 as nothing published. Never writes.
         try:
-            stored = ad.get_installer_part()
+            stored = ad.get_installer_part(slot=slot)
         except Exception:
             logger.warning("Agent installer address store unavailable.")
-            return _unavailable(request)
+            return _unavailable(request, self.masked_path)
         if not stored or not hmac.compare_digest(part.encode("utf-8"), stored.encode("utf-8")):
             return _empty(404)
         try:
             if not ad.acquire_slot(ad.INSTALLER_INFLIGHT_KEY, limit=ad.INSTALLER_MAX_INFLIGHT):
-                return _unavailable(request)
+                return _unavailable(request, self.masked_path)
         except Exception:
             logger.warning("Agent installer slot store unavailable.")
-            return _unavailable(request)
+            return _unavailable(request, self.masked_path)
 
         def release():
             ad.release_slot(ad.INSTALLER_INFLIGHT_KEY)
 
         try:
-            row = ad.load_installer()
+            row = ad.load_installer(slot)
         except Exception:
             logger.warning("Agent installer store unavailable.")
             release()
-            return _unavailable(request)
+            return _unavailable(request, self.masked_path)
         if row is None:
             release()
             return _empty(404)
@@ -214,7 +219,7 @@ class InstallerDownloadView(APIView):
         except Exception:
             logger.warning("Agent installer publisher state unavailable.")
             release()
-            return _unavailable(request)
+            return _unavailable(request, self.masked_path)
         if not enabled:
             logger.warning("Agent installer file refused (publisher_disabled).")
             release()
@@ -224,7 +229,7 @@ class InstallerDownloadView(APIView):
         except Exception:
             logger.warning("Agent installer file could not be read.")
             release()
-            return _unavailable(request)
+            return _unavailable(request, self.masked_path)
         if reason:
             logger.warning("Agent installer file refused (%s).", reason)
             release()
@@ -234,8 +239,8 @@ class InstallerDownloadView(APIView):
         except Exception:
             handle.close()
             release()
-            return _unavailable(request)
-        self._heal(row, handle)
+            return _unavailable(request, self.masked_path)
+        self._heal(row, handle, slot)
         response["Content-Length"] = str(size)
         response["Content-Disposition"] = f'attachment; filename="{ad.safe_file_name(row["path"])}"'
         response["X-Content-SHA256"] = row["sha256"]
@@ -244,7 +249,7 @@ class InstallerDownloadView(APIView):
         return response
 
     @staticmethod
-    def _heal(row, handle):
+    def _heal(row, handle, slot=ad.INSTALLER_SLOT):
         """Best effort: after a good re-hash, store the file's modified time so the next serve skips the read pass (a row published by 1.18.39
         has none). The filter on path and hash keeps a republish between the load and this write from receiving the old file's time. A fault
         is logged and never fails the download."""
@@ -252,6 +257,6 @@ class InstallerDownloadView(APIView):
             current = int(ad._fstat(handle.fileno()).st_mtime_ns)
             if row["mtime_ns"] == current:
                 return
-            ad._installer_model().objects.filter(slot=ad.INSTALLER_SLOT, path=row["path"], sha256=row["sha256"]).update(mtime_ns=current)
+            ad._installer_model().objects.filter(slot=slot, path=row["path"], sha256=row["sha256"]).update(mtime_ns=current)
         except Exception:
             logger.warning("Agent installer modified time could not be stored.")

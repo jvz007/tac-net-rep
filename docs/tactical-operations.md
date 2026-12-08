@@ -2,7 +2,7 @@
 
 **Status:** Public Core developer contract, added in Core 1.17.7
 **Python:** `tec_tac.tactical_operations`
-**Capability:** `core.tactical_operations` 1.18.0 (1.17.0 before Core 1.18.33, 1.16.0 before Core 1.18.30, 1.15.0 before Core 1.17.58, 1.14.0 before Core 1.17.52, 1.13.0 before Core 1.17.45, 1.12.0 before Core 1.17.44, 1.11.0 before Core 1.17.43, 1.10.0 before Core 1.17.41, 1.9.0 before Core 1.17.28, 1.8.0 before Core 1.17.26; major 1, additive since 1.0.0), owner `core`
+**Capability:** `core.tactical_operations` 1.19.0 (1.18.0 before Core 1.18.69, 1.17.0 before Core 1.18.33, 1.16.0 before Core 1.18.30, 1.15.0 before Core 1.17.58, 1.14.0 before Core 1.17.52, 1.13.0 before Core 1.17.45, 1.12.0 before Core 1.17.44, 1.11.0 before Core 1.17.43, 1.10.0 before Core 1.17.41, 1.9.0 before Core 1.17.28, 1.8.0 before Core 1.17.26; major 1, additive since 1.0.0), owner `core`
 **HTTP:** `POST /api/tfd/tactical-operations/<module_id>/<operation_id>/`
 
 ## Why this exists
@@ -63,6 +63,7 @@ Since 1.17.8 ownership is per route, not per Tactical group. Core holds an order
 | `clients/`, `clients/sites/`, `clients/{}/` | Nobody. Clients and sites are Core's (AD-11). |
 | `clients/deployments/`, `clients/{}/deploy/` | `agent-management` |
 | `core/codesign/` | `licensing` only (AD-16) |
+| `agents/installer/` (exactly this route) | `unified-agents` only (AD-88, 1.18.69) |
 | `core/settings/`, `customfields/`, `keystore/`, `urlaction/`, `emailtest/`, `smstest/`, `clearcache/`, `servermaintenance/`, `version/`, `webtermperms/` | `globalsettings` |
 | `core/schedules/` | `reportmanager` |
 | `core/serverscript/` | `scriptmanager` |
@@ -105,7 +106,7 @@ Endpoints is the technician workspace. It composes what other modules publish, s
 ### What Core refuses at registration
 
 - A module that is not a core module (bar Licensing's named exception and an honoured replacement, AD-20), and a core module declaring a route it does not own (table above). A route the table does not list is refused until a Core release adds it. A route a plain `{name}` parameter could steer onto a route another module owns.
-- A route under `accounts/`, `api/tfd/`, `api/v3/`, `api/v4/`, `_allauth/`, `logout`, `logoutall`, `v2/` or `agents/installer`. Those are Core's own or agent-facing. A parameter value can never reach them either.
+- A route under `accounts/`, `api/tfd/`, `api/v3/`, `api/v4/`, `_allauth/`, `logout`, `logoutall`, `v2/` or `agents/installer`. Those are Core's own or agent-facing. A parameter value can never reach them either. One named exception since 1.18.69: the literal route `agents/installer/` for `unified-agents` only (AD-88, see Added in 1.18.69). `agents/installer/<x>/` stays refused for everyone.
 - `..`, a leading slash, a query string, a percent sign, or anything outside the route grammar.
 - A second operation on the same method and route, even with a different parameter name. This enforces "one caller per Tactical route" (AD-6 condition 4) at run time. Registering the identical operation again changes nothing.
 - A permission flag that is not a boolean `can_*` field on Tactical's Role.
@@ -728,7 +729,7 @@ Tactical answers some routes with a `FileResponse`: a report PDF, a report asset
   1.17.42 this is a normal JSON refusal, not a bare 500. Before 1.17.42 it was an unhandled error.
 - Without `file_response` a streaming answer is refused as before, and the stream is closed.
 - `list_operations` and `get_operation` show `file_response`. It is buffered in memory, so a file over 25 MiB is refused.
-- `agents/installer/` stays a route Core forbids. It is not declared by this release.
+- `agents/installer/` stays a route Core forbids. It is not declared by this release. (Since Core 1.18.69 it is declared for `unified-agents` alone: see Added in 1.18.69.)
 
 ### A query string on any method
 
@@ -1029,3 +1030,32 @@ Capability `core.tactical_operations` stays 1.18.0: no declaration key is added.
 - **Early rows have no session.** `transfer_session` is read from the cleaned path parameters only. A row written before that (`server_only`, the permission, module-permission and caller-scope refusals, an invalid correlation id, `invalid_params`) carries `transfer_role` and `transfer_direction`, `transfer_session` null and no `transfer:<session id>` correlation id (only the caller's own valid correlation id, or none). Every row written after the path is cleaned (scope `object_not_found`, `body_selector_mismatch`, chunk refusals, Tactical answers, success and end rows) carries the session and the link. A refused caller can no longer write a row under someone else's session id.
 
 Tests: `tests/tactical-operation-file-transfer-audit-1.18.34.py` (the 1.18.33 test was edited where it asserted the old behaviour; the changes are listed in `RELEASE_NOTES_1.18.34.md`).
+
+## Added in 1.18.69
+
+**Status:** module-facing, additive. Capability `core.tactical_operations` moves from 1.18.0 to 1.19.0 (still major 1). Needs framework >=1.18.69. A declaration made the 1.18.68 way registers and runs unchanged.
+
+### `agents/installer/` for unified-agents (AD-88)
+
+Johan, 8 December 2026 (AD-88): Tactical's install-token route `POST agents/installer/` is declared by the server module `unified-agents` for the Tec-Tac Agent. Agent Management is not changed, still cannot declare this route, and still has no operation on it. The exception is the same shape as Licensing's `core/codesign` (AD-16): an owner rule plus a named category exception, for one module and one route.
+
+**Registration.** Core refuses the operation unless every one of these holds:
+
+- the module is `unified-agents` (every other module is refused, including `agents`, `agent-management`, any premium module and any honoured replacement);
+- the route is exactly the literal segments `agents/installer/`; `agents/installer/<x>/` and any route that uses a parameter for the second segment stay forbidden;
+- `server_only=True` and the method is `POST`;
+- `permissions` is exactly `['can_install_agents']`, with no `permissions_any`;
+- `body_selector` includes `installMethod` equals `'manual'`;
+- the scope is exactly `{type: site, source: body:site}` and `{type: client, source: body:client}`, both required, so the person's role limits are checked for both ids;
+- a non-empty registered `module_permission`;
+- no `audit.object_field`, `audit.before` or `audit_lists` (they read Tactical's answer or a read of it), and no audit field named like a secret or called `cmd` or `url`.
+
+A template such as `agents/{agent_id:agent}/` registers for its owner exactly as before. A plain `agents/{x}/` was never registrable (it can reach `agents/update/` and other owners' rules) and still is not; the new rule is never part of the expansion of a parameter.
+
+**Run time.** `run_tactical_operation` additionally checks that the calling code is the verified module `unified-agents` (from the call stack, `core.caller_identity`, never an argument). Another module, Core itself or an unverifiable caller is refused `403 operation_caller_not_verified`, with one deny row (reason `caller_not_verified`), and nothing reaches Tactical. The person's own signed-in request is still required (no service user, no trusted service context). Core re-checks `can_install_agents`, the Tec-Tac module permission and the client and site scope as for every operation, and Core's browser route refuses it (`operation_server_only`). An `installMethod` other than `manual` is `400 body_selector_mismatch`. A plain `{x}` parameter value `installer` is `404`: the path guard never builds `agents/installer/` from a parameter.
+
+**The answer.** Tactical's answer `{cmd, url}` holds the install token. Core hands it to the calling backend in memory. It is never stored, logged, audited or put in an error text. The success row carries the call (action, object type, client and site, the declared audit fields) and never the answer. A Tactical 4xx writes the existing `custom:operation-failed` row without Tactical's text; 403 is a deny row; 5xx is the outcome-unknown row. Core's code adds no logger call that carries the response, the request body or the command. The module must not store or log the answer either.
+
+`system_commands` and the before read keep the unconditional refusal of `agents/installer`.
+
+Tests: `tests/installer-token-operation-1.18.69.py`.

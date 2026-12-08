@@ -232,7 +232,7 @@ def request(real_ip="203.0.113.9", proto=None, extra=None):
 
 def fetch(**kw):
     original = ad.get_installer_part
-    ad.get_installer_part = lambda create=False: PART  # only for the serve; publish keeps the harness's real (model-less) answer
+    ad.get_installer_part = lambda create=False, slot="endpoint-agent": PART  # only for the serve; publish keeps the harness's real (model-less) answer
     try:
         return V.InstallerDownloadView().get(request(**kw), part=PART)
     finally:
@@ -242,8 +242,8 @@ def fetch(**kw):
 # ------------------------------------------------------------------------------------------------ capability version and operations
 meta = ad.agent_downloads_contract_metadata()
 json.dumps(meta)
-must(ad.CAPABILITY_VERSION == "1.2.0" and meta["version"] == "1.2.0", "capability version is 1.2.0 (1.1.0 in Core 1.18.39; 1.2.0 since Core 1.18.60)")
-must(meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address"], "the four 1.0.0 and 1.1.0 operations first and unchanged, then installer_address (1.2.0)")
+must(ad.CAPABILITY_VERSION == "1.3.0" and meta["version"] == "1.3.0", "capability version is 1.3.0 (1.2.0 in Core 1.18.60; 1.1.0 in Core 1.18.39; 1.2.0 since Core 1.18.60)")
+must(meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address", "agent_api_address"], "the four 1.0.0 and 1.1.0 operations first and unchanged, then installer_address (1.2.0)")
 must(meta["requires_framework"] == ">=1.18.37", "the top level requirement stays for the old operations")
 for name in ("grant_download", "revoke_download"):
     must(meta["operation_versions"][name] == {"added_in": "1.0.0", "requires_framework": ">=1.18.37"}, f"{name} version info")
@@ -252,7 +252,7 @@ for name in ("publish_installer", "unpublish_installer"):
     must(name in meta["operations_detail"], f"{name} has a detail")
 must(meta["installer"]["publishers"] == ["endpoint-agent-management"] and meta["installer"]["address_route"]["path"] == "/api/tfd/endpoint-agent/<part>/installer.msi" and "route" not in meta["installer"] and "removed" in meta["installer"]["removed_route"], "installer block (1.18.61: the fixed route is removed)")
 must(meta["route"]["path"] == "/api/tfd/agent-downloads/<str:token>/", "the 1.0.0 route entry is unchanged")
-must(ad.INSTALLER_PUBLISHERS == ("endpoint-agent-management",), "Core names exactly one publisher")
+must(ad.INSTALLER_PUBLISHERS == ("endpoint-agent-management",), "Core names exactly one publisher (AD-74; a second waits for a signed amendment)")
 for op in ("publish_installer", "unpublish_installer"):
     must(callable(getattr(ad._PROVIDER, op)), f"provider has {op}")
 

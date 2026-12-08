@@ -215,7 +215,7 @@ must(ops.list_operations()[0]["path_query_params"] == ["path"], ops.list_operati
 register(id="plain", route="agents/{agent_id:agent}/file-browser-defaults/", query_params=["path"])
 must(ops.get_operation("remote-background", "plain")["path_query_params"] == [], "an operation without the key shows an empty list")
 meta = ops.tactical_operations_contract_metadata()
-must(ops.CAPABILITY_VERSION == "1.18.0" and meta["version"] == "1.18.0" and meta["version"].split(".")[0] == "1", meta["version"])
+must(ops.CAPABILITY_VERSION == "1.19.0" and meta["version"] == "1.19.0" and meta["version"].split(".")[0] == "1", meta["version"])
 must(meta["limits"]["path_query_value_chars"] == 4096 and meta["limits"]["query_value_chars"] == 512 and meta["limits"]["path_query_names"] == 4, meta["limits"])
 must(any("path_query_params" in item for item in meta["declaration_keys_added_in_1_17_0"]) and any("uuid" in item for item in meta["declaration_keys_added_in_1_17_0"]),
      meta["declaration_keys_added_in_1_17_0"])

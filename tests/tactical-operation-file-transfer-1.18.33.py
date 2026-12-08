@@ -834,8 +834,8 @@ plain = ops.get_operation("remote-background", "plain")
 must(plain["binary_body"] is False and plain["binary_response"] is False and plain["audit"]["transfer"] is None, plain)
 must(all("binary_body" in item and "binary_response" in item for item in ops.list_operations()), "list_operations")
 cap = ops.tactical_operations_contract_metadata()
-must(ops.CAPABILITY_VERSION == "1.18.0" and cap["version"] == "1.18.0" and cap["version"].split(".")[0] == "1", cap["version"])
-must(G["CAPS"][-1]["version"] == "1.18.0" if G["CAPS"] else True, "registered version")
+must(ops.CAPABILITY_VERSION == "1.19.0" and cap["version"] == "1.19.0" and cap["version"].split(".")[0] == "1", cap["version"])
+must(G["CAPS"][-1]["version"] == "1.19.0" if G["CAPS"] else True, "registered version")
 must(cap["limits"]["binary_body_bytes"] == CAP == ops.MAX_BINARY_BODY_BYTES and ops.MAX_BINARY_BODY_BYTES < ops.MAX_BODY_CEILING_BYTES, cap["limits"])
 must(cap["limits"]["body_bytes"] == 256 * 1024 and cap["limits"]["path_query_names"] == 4 and cap["limits"]["response_bytes"] == 25 * MIB, "older limits unchanged")
 must(len(cap["declaration_keys_added_in_1_18_0"]) == 4 and cap["transfer_roles"] == list(ops.TRANSFER_ROLES) and cap["transfer_directions"] == list(ops.TRANSFER_DIRECTIONS), cap)
@@ -855,7 +855,7 @@ print("       describe(), list_operations, get_operation and the metadata show t
 # ===================================================================================== docs and contract rows
 root = Path(__file__).resolve().parents[1]
 docs = (root / "docs" / "tactical-operations.md").read_text(encoding="utf-8")
-must("`core.tactical_operations` 1.18.0 (1.17.0 before Core 1.18.33" in docs, "the docs header")
+must("`core.tactical_operations` 1.19.0 (1.18.0 before Core 1.18.69, 1.17.0 before Core 1.18.33" in docs, "the docs header")
 for needle in ("1.18.33", "binary_body", "binary_response", "audit.transfer", "read_binary_body", "transfer:<session id>", "invalid_content_range", "length_required", "tectac:transfer-end",
                "408", "204", "AD-69", "binary_body_required"):
     must(needle in docs, f"docs/tactical-operations.md lacks {needle!r}")

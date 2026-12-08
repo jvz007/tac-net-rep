@@ -1,4 +1,4 @@
-# Agent downloads (Core 1.18.37, public installer in 1.18.39, per-server address in 1.18.60)
+# Agent downloads (Core 1.18.37, public installer in 1.18.39, per-server address in 1.18.60, agent API address in 1.18.69)
 
 Core 1.18.37 lets a module hand one of its own files, such as an agent installer, to one device. The capability is `core.agent_downloads` 1.0.0. It needs framework >=1.18.37. It is additive: nothing existing changed.
 
@@ -95,7 +95,7 @@ One Endpoint Agent installer can be public, so a technician can fetch it from a 
 
 ### Who may publish
 
-Only Endpoint Agent Management (`endpoint-agent-management`). Core keeps a short list of publisher ids in code (`INSTALLER_PUBLISHERS`) and verifies the caller from the call stack. The caller must equal `module_id` and be on that list. Core itself, an unverifiable caller, a mismatch and every other module get `denied`. A generic "any module may publish" call is not built: it would let any module make a file public at an address with no sign-in. Widening the list is a decision for Johan.
+Endpoint Agent Management (`endpoint-agent-management`). Core keeps a short list of publisher ids in code (`INSTALLER_PUBLISHERS`) and verifies the caller from the call stack. The caller must equal `module_id` and be on that list. Core itself, an unverifiable caller, a mismatch and every other module get `denied`. A generic "any module may publish" call is not built: it would let any module make a file public at an address with no sign-in. Widening the list is a decision for Johan.
 
 ### `publish_installer(module_id, *, path, sha256, version)`
 
@@ -183,6 +183,20 @@ Returns `{outcome, url, reason}`. `outcome` is `ok`, `denied` or `unavailable`. 
 ### The fixed route is removed (Core 1.18.61)
 
 `GET /api/tfd/endpoint-agent/installer.msi` is gone. It answers `404` like any unknown path. The capability stays at 1.2.0, because every operation is kept and `installer_address()` was already the only way to the address. Endpoint Agent Management 0.1.9 does not use the fixed route. Version 0.1.8 and older built it and stop working: install 0.1.9 first, then copy the install commands again.
+
+## The agent API address (Core 1.18.69, capability 1.3.0)
+
+Capability `core.agent_downloads` moves to 1.3.0 for one new read-only operation, `agent_api_address`. It is additive: every Endpoint Agent Management call, result key, route and audit row is unchanged.
+
+### No second publisher yet
+
+`INSTALLER_PUBLISHERS` stays `endpoint-agent-management`, as AD-74 signed it. A second anonymous installer publisher (Unified Agents, with its own public route and regenerate route) would widen what is served without sign-in. That needs Johan's signed AD-74 amendment, including the rate-limit condition for the new path. Until then Core has no `/api/tfd/tectac-agent/...` route and no `tectac-agent-address` regenerate route (both answer 404), and `publish_installer`, `unpublish_installer`, `installer_address` and `agent_api_address` deny `unified-agents`. The second installer row (`unified-agent`) and its settings column (migration 0055) stay in code, unused, so the amendment needs no new migration.
+
+### `agent_api_address(module_id)`
+
+Returns `{outcome: ok|denied|unavailable, url, host, reason}`. `url` is `https://<host>` with no path and no trailing slash, and `host` is the first Django `ALLOWED_HOSTS` entry, the host Tactical gives agents. Only a module in `INSTALLER_PUBLISHERS` (today `endpoint-agent-management`) may call it, and the verified caller must equal `module_id`; Core itself and everyone else get `denied` with `url` and `host` None. `unavailable` reason `host_unavailable`: `ALLOWED_HOSTS` is empty, a wildcard or not a host. It is read only: no store write, no audit row, nothing logged, never a part or a path. Widening the caller list is one change to `INSTALLER_PUBLISHERS`, and needs Johan's sign-off.
+
+Tests: `tests/agent-downloads-unified-1.18.69.py`.
 
 ## Agent column on Core's own rows (Core 1.18.39)
 

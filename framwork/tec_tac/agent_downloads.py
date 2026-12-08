@@ -50,7 +50,7 @@ from .endpoint_transport import AGENT_ID_PATTERN
 logger = logging.getLogger("tec_tac.agent_downloads")
 
 CAPABILITY_ID = "core.agent_downloads"
-CAPABILITY_VERSION = "1.2.0"
+CAPABILITY_VERSION = "1.3.0"
 ROUTE_PATTERN = "agent-downloads/<str:token>/"
 ROUTE_PATH = "/api/tfd/agent-downloads/<str:token>/"
 MIN_TTL_SECONDS = 30
@@ -72,7 +72,11 @@ INSTALLER_PART_ROUTE_PATH = "/api/tfd/endpoint-agent/<part>/installer.msi"  # 1.
 INSTALLER_PART_PATTERN = re.compile(r"^[A-Za-z0-9_-]{32}$")  # secrets.token_urlsafe(24)
 INSTALLER_PART_BYTES = 24
 INSTALLER_SLOT = "endpoint-agent"  # the one row of the installer store
-INSTALLER_PUBLISHERS = ("endpoint-agent-management",)  # the only module that may publish (AD-74 names it); widen by adding an id
+UNIFIED_INSTALLER_SLOT = "unified-agent"  # dormant until Johan signs an AD-74 amendment (no publisher, no route)
+INSTALLER_PUBLISHERS = ("endpoint-agent-management",)  # the only module that may publish (AD-74). A second publisher needs Johan's signed AD-74 amendment (1.18.69 review, round 1)
+INSTALLER_SLOTS = {"endpoint-agent-management": INSTALLER_SLOT}  # a publisher's row. The unified-agent slot below is dormant: no publisher maps to it and no route serves it
+INSTALLER_PART_FIELDS = {INSTALLER_SLOT: "installer_address_part", UNIFIED_INSTALLER_SLOT: "unified_installer_address_part"}
+INSTALLER_URL_DIRS = {INSTALLER_SLOT: "endpoint-agent", UNIFIED_INSTALLER_SLOT: "tectac-agent"}
 INSTALLER_VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]{1,32})?$")
 INSTALLER_VERSION_MAX = 40
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -538,41 +542,42 @@ def _valid_part(value) -> bool:
     return isinstance(value, str) and INSTALLER_PART_PATTERN.fullmatch(value) is not None
 
 
-def get_installer_part(create: bool = False) -> str:
+def get_installer_part(create: bool = False, slot: str = INSTALLER_SLOT) -> str:
     """The stored random part of the first-install address, or "" when there is none.
 
     Only the publisher paths pass create=True; the anonymous route never does, so it never writes. A creator makes a candidate and writes it only
     where the stored value is still the one it read (an atomic conditional update), then re-reads, so two workers end with one value. A stored
     value that is not a well-formed part counts as none and is replaced the same way. Raises when the store cannot be read or written. The
     part is never logged and never put in an exception text by this code."""
+    field = INSTALLER_PART_FIELDS[slot]
     model = _config_model()
     row = model.objects.filter(singleton=1).first()
-    stored = "" if row is None else (getattr(row, "installer_address_part", "") or "")
+    stored = "" if row is None else (getattr(row, field, "") or "")
     if _valid_part(stored):
         return stored
     if not create:
         return ""
     if row is None:
         model.current()
-    model.objects.filter(singleton=1, installer_address_part=stored).update(installer_address_part=secrets.token_urlsafe(INSTALLER_PART_BYTES))
+    model.objects.filter(singleton=1, **{field: stored}).update(**{field: secrets.token_urlsafe(INSTALLER_PART_BYTES)})
     row = model.objects.filter(singleton=1).first()
-    value = "" if row is None else (getattr(row, "installer_address_part", "") or "")
+    value = "" if row is None else (getattr(row, field, "") or "")
     return value if _valid_part(value) else ""
 
 
-def _address_url() -> tuple[str | None, str | None]:
-    """(url, reason): the first-install address on this server, making the part on first use. url is None with a reason code otherwise."""
+def _address_url(slot: str = INSTALLER_SLOT) -> tuple[str | None, str | None]:
+    """(url, reason): the first-install address of the slot on this server, making the part on first use. url is None with a reason code otherwise."""
     host = _link_host()
     if host is None:
         return None, "host_unavailable"
     try:
-        part = get_installer_part(create=True)
+        part = get_installer_part(create=True, slot=slot)
     except Exception:
         logger.warning("The installer address could not be read or stored.")
         return None, "store_unavailable"
     if not part:
         return None, "store_unavailable"
-    return f"https://{host}/api/tfd/endpoint-agent/{part}/installer.msi", None
+    return f"https://{host}/api/tfd/{INSTALLER_URL_DIRS[slot]}/{part}/installer.msi", None
 
 
 def installer_address(module_id) -> dict:
@@ -580,26 +585,41 @@ def installer_address(module_id) -> dict:
 
     Returns {outcome: ok|denied|unavailable, url, reason}. The caller is verified as for publish_installer (publisher only, must equal
     module_id). The part is made on first use. unavailable reasons: host_unavailable, store_unavailable. denied has url None."""
-    if _installer_caller(module_id) is None:
+    caller = _installer_caller(module_id)
+    if caller is None:
         return {"outcome": "denied", "url": None, "reason": None}
-    url, reason = _address_url()
+    url, reason = _address_url(INSTALLER_SLOTS[caller])
     if url is None:
         return {"outcome": "unavailable", "url": None, "reason": reason}
     return {"outcome": "ok", "url": url, "reason": None}
 
 
-def regenerate_installer_part(user, confirm=False) -> dict:
+def agent_api_address(module_id) -> dict:
+    """The address agents register at on this server (capability 1.3.0, Core 1.18.69): https://<host>, no path, no trailing slash.
+
+    Returns {outcome: ok|denied|unavailable, url, host, reason}. The host is the first Django ALLOWED_HOSTS entry, the host Tactical gives agents.
+    The caller is verified as for installer_address (an installer publisher, and it must equal module_id); Core itself and everyone else get
+    denied with url and host None. unavailable reason: host_unavailable. Read only: no store write, no audit row, nothing logged, no part or path."""
+    if _installer_caller(module_id) is None:
+        return {"outcome": "denied", "url": None, "host": None, "reason": None}
+    host = _link_host()
+    if host is None:
+        return {"outcome": "unavailable", "url": None, "host": None, "reason": "host_unavailable"}
+    return {"outcome": "ok", "url": f"https://{host}", "host": host, "reason": None}
+
+
+def regenerate_installer_part(user, confirm=False, slot: str = INSTALLER_SLOT) -> dict:
     """Make a new random part for the first-install address; the old address stops at once. Returns {outcome: ok|denied|invalid|unavailable}.
 
     Effective superuser only (others: one best-effort deny row, never a value, outcome denied). confirm must be True (invalid otherwise, nothing
-    changes). The new part, the updated_by and one strict audit row (modify, core, agent-installer-address, endpoint-agent; no before, no after,
+    changes). slot picks which address (1.18.69: "unified-agent" is the Tec-Tac Agent's; the default is the Endpoint Agent's). The new part, the updated_by and one strict audit row (modify, core, agent-installer-address, endpoint-agent; no before, no after,
     no part) are one transaction, so a failed audit write leaves the old part in force (unavailable). The part is never returned."""
     from . import audit as audit_core
     from .rbac import is_effective_superuser
 
     if not is_effective_superuser(user):
         try:
-            audit_core.record(actor=user, module_id="core", action="deny", object_type="agent-installer-address", object_id="installer_address",
+            audit_core.record(actor=user, module_id="core", action="deny", object_type="agent-installer-address", object_id="installer_address" if slot == INSTALLER_SLOT else slot,
                               message="Blocked an installer address change that needs a superuser.", metadata={"reason": "superuser_required"}, strict=False)
         except Exception:
             logger.warning("The installer address denial row could not be written.")
@@ -614,14 +634,15 @@ def regenerate_installer_part(user, confirm=False) -> dict:
                 if config is None:
                     model.current()
                     config = model.objects.select_for_update().filter(singleton=1).first()
-                config.installer_address_part = secrets.token_urlsafe(INSTALLER_PART_BYTES)
+                field = INSTALLER_PART_FIELDS[slot]
+                setattr(config, field, secrets.token_urlsafe(INSTALLER_PART_BYTES))
                 config.updated_by = user
-                config.save(update_fields=["installer_address_part", "updated_by", "updated_at"])
+                config.save(update_fields=[field, "updated_by", "updated_at"])
             except Exception:
                 raise _StoreFault() from None
             try:
-                audit_core.record(actor=user, module_id="core", action="modify", object_type="agent-installer-address", object_id=INSTALLER_SLOT,
-                                  message="Endpoint Agent installer address regenerated.", strict=True)
+                audit_core.record(actor=user, module_id="core", action="modify", object_type="agent-installer-address", object_id=slot,
+                                  message="Endpoint Agent installer address regenerated." if slot == INSTALLER_SLOT else "Tec-Tac Agent installer address regenerated.", strict=True)
             except Exception:
                 raise _AuditFault() from None
     except _AuditFault:
@@ -633,9 +654,9 @@ def regenerate_installer_part(user, confirm=False) -> dict:
     return {"outcome": "ok"}
 
 
-def load_installer() -> dict | None:
+def load_installer(slot: str = INSTALLER_SLOT) -> dict | None:
     """The one published installer as {module_id, path, sha256, size, version, mtime_ns}, or None (mtime_ns is None for a row published by 1.18.39). Raises when the store cannot be read: the route answers 503."""
-    row = _installer_model().objects.filter(slot=INSTALLER_SLOT).first()
+    row = _installer_model().objects.filter(slot=slot).first()
     if row is None:
         return None
     return {"module_id": row.module_id, "path": row.path, "sha256": row.sha256, "size": int(row.size), "version": row.version,
@@ -659,6 +680,7 @@ def publish_installer(module_id, *, path, sha256, version) -> dict:
     caller = _installer_caller(module_id)
     if caller is None:
         return _installer_result("denied")
+    slot = INSTALLER_SLOTS[caller]
     if not isinstance(sha256, str) or not SHA256_PATTERN.fullmatch(sha256):
         return _installer_result("invalid", "bad_sha256")
     if not isinstance(version, str) or len(version) > INSTALLER_VERSION_MAX or not INSTALLER_VERSION_PATTERN.fullmatch(version):
@@ -695,9 +717,9 @@ def publish_installer(module_id, *, path, sha256, version) -> dict:
         with _atomic():
             try:
                 model = _installer_model()
-                current = model.objects.filter(slot=INSTALLER_SLOT).first()
+                current = model.objects.filter(slot=slot).first()
                 replaced_version = None if current is None else current.version
-                model.objects.update_or_create(slot=INSTALLER_SLOT, defaults={
+                model.objects.update_or_create(slot=slot, defaults={
                     "module_id": caller, "path": path, "sha256": sha256, "size": size, "version": version, "mtime_ns": mtime_ns,
                 })
             except Exception as exc:
@@ -706,6 +728,7 @@ def publish_installer(module_id, *, path, sha256, version) -> dict:
                 _installer_audit(AUDIT_INSTALLER_PUBLISHED, message="Agent installer published.", metadata={
                     "published_by_module": caller, "file": file_name, "size": size, "sha256": sha256, "version": version,
                     "replaced_version": replaced_version,
+                    **({} if slot == INSTALLER_SLOT else {"slot": slot}),  # the Endpoint Agent's rows stay as they were; only the second slot names itself
                 })
             except Exception as exc:
                 raise _AuditFault() from exc
@@ -717,7 +740,7 @@ def publish_installer(module_id, *, path, sha256, version) -> dict:
         return _installer_result("unavailable", "store_unavailable")
     url = None
     try:
-        url, _reason = _address_url()
+        url, _reason = _address_url(slot)
     except Exception:
         logger.warning("The installer address could not be built.")
     return _installer_result("ok", url=url)
@@ -729,20 +752,22 @@ def unpublish_installer(module_id) -> dict:
     caller = _installer_caller(module_id)
     if caller is None:
         return {"outcome": "denied", "unpublished": False}
+    slot = INSTALLER_SLOTS[caller]
     try:
         with _atomic():
             try:
                 model = _installer_model()
-                current = model.objects.filter(slot=INSTALLER_SLOT).first()
+                current = model.objects.filter(slot=slot).first()
                 if current is None or current.module_id != caller:
                     return {"outcome": "ok", "unpublished": False}
                 version, sha256, size, path = current.version, current.sha256, int(current.size), current.path
-                model.objects.filter(slot=INSTALLER_SLOT).delete()
+                model.objects.filter(slot=slot).delete()
             except Exception as exc:
                 raise _StoreFault() from exc
             try:
                 _installer_audit(AUDIT_INSTALLER_UNPUBLISHED, message="Agent installer unpublished.", metadata={
                     "unpublished_by_module": caller, "file": safe_file_name(path), "size": size, "sha256": sha256, "version": version,
+                    **({} if slot == INSTALLER_SLOT else {"slot": slot}),
                 })
             except Exception as exc:
                 raise _AuditFault() from exc
@@ -774,6 +799,9 @@ class AgentDownloadsProvider:
     def installer_address(self, *, module_id):
         return installer_address(module_id)
 
+    def agent_api_address(self, *, module_id):
+        return agent_api_address(module_id)
+
 
 _PROVIDER = AgentDownloadsProvider()
 
@@ -782,7 +810,7 @@ def agent_downloads_contract_metadata() -> dict[str, Any]:
     return {
         "id": CAPABILITY_ID,
         "version": CAPABILITY_VERSION,
-        "operations": ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address"],
+        "operations": ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address", "agent_api_address"],
         "requires_framework": ">=1.18.37",
         "operation_versions": {
             "grant_download": {"added_in": "1.0.0", "requires_framework": ">=1.18.37"},
@@ -790,6 +818,7 @@ def agent_downloads_contract_metadata() -> dict[str, Any]:
             "publish_installer": {"added_in": "1.1.0", "requires_framework": ">=1.18.39"},
             "unpublish_installer": {"added_in": "1.1.0", "requires_framework": ">=1.18.39"},
             "installer_address": {"added_in": "1.2.0", "requires_framework": ">=1.18.60"},
+            "agent_api_address": {"added_in": "1.3.0", "requires_framework": ">=1.18.69"},
         },
         "caller": "Any verified, enabled, non-legacy extension, for its own files only. Core verifies the caller from the call stack (core.caller_identity), never from the module_id argument, which must equal the verified id. Core itself, an unverifiable caller and any mismatch get outcome denied. No module id is named in Core.",
         "roots": "The file must lie, as given, inside the calling module's installed plugin folder or <TEC_TAC_STATE_ROOT>/<module id>/ (default /var/lib/tec-tac/<module id>/). No part of the path below that folder may be a symlink, and the path must be its own real path.",
@@ -800,11 +829,13 @@ def agent_downloads_contract_metadata() -> dict[str, Any]:
             "publish_installer": "publish_installer(module_id, *, path, sha256, version) -> {outcome: ok|denied|invalid|unavailable, reason, url (ok only, since 1.2.0: the first-install address, None when the host or store is unavailable; never fails the publish)}. Added in 1.1.0 (needs framework >=1.18.39). Makes one .msi file of the calling module the public Endpoint Agent installer. Only a module in installer.publishers may call it (today endpoint-agent-management); the caller is verified from the call stack. invalid reasons: bad_sha256, bad_version, bad_path, not_msi, outside_module_folder, symlink_refused, not_a_file, too_large, hash_mismatch. unavailable reasons: store_unavailable, audit_unavailable, file_unavailable, path_unavailable. One installer exists: a new publish replaces the old one. A strict audit row (custom:agent-installer-published) is written in the same transaction as the store, so no row means nothing is published. Sync: call it from a Celery task or a request thread.",
             "unpublish_installer": "unpublish_installer(module_id) -> {outcome: ok|denied|unavailable, unpublished}. Added in 1.1.0 (needs framework >=1.18.39). Withdraws the public installer when it is the calling module's own; nothing to remove is ok, unpublished False, with no row. A strict row (custom:agent-installer-unpublished) is written in the same transaction.",
             "installer_address": "installer_address(module_id) -> {outcome: ok|denied|unavailable, url, reason}. Added in 1.2.0 (needs framework >=1.18.60). Returns https://<host>/api/tfd/endpoint-agent/<part>/installer.msi, where <part> is 32 random URL-safe characters that differ on every server and are made on first use. The host is the first Django ALLOWED_HOSTS entry (the host Tactical gives agents). Only a module in installer.publishers may call it; the caller is verified as for publish_installer. denied has url None. unavailable reasons: host_unavailable, store_unavailable. A superuser can regenerate the part (POST /api/tfd/system/installer-address/regenerate/); the old address then stops at once, so call this again to show the new one.",
+            "agent_api_address": "agent_api_address(module_id) -> {outcome: ok|denied|unavailable, url, host, reason}. Added in 1.3.0 (needs framework >=1.18.69). Returns the address agents register at on this server: url https://<host> (no path, no trailing slash) and host, the first Django ALLOWED_HOSTS entry (the host Tactical gives agents). Only a module in installer.publishers may call it (endpoint-agent-management); the caller is verified from the call stack and must equal module_id. Core itself and anyone else get denied with url and host None. unavailable reason: host_unavailable (ALLOWED_HOSTS empty, a wildcard or not a host). Read only: no store write, no audit row, never a part or a path.",
         },
         "installer": {
             "removed_route": {"method": "GET", "path": INSTALLER_REMOVED_ROUTE_PATH, "removed": "removed in 1.2.x by Core 1.18.61, answers 404 like any unknown path. Use installer_address() for the address."},
             "address_route": {"method": "GET", "path": INSTALLER_PART_ROUTE_PATH, "authorization": "none: no sign-in, no code, no expiry; the random part in the path is the per-server address, not a credential", "added_in": "1.2.0", "note": "REMOVED in 1.18.61: the fixed route without a part. This is the only installer route."},
             "publishers": list(INSTALLER_PUBLISHERS),
+            "slots": dict(INSTALLER_SLOTS),
             "limits": {"file_bytes": MAX_FILE_BYTES, "downloads_in_flight": MAX_INFLIGHT, "installer_in_flight": INSTALLER_MAX_INFLIGHT, "version_chars": INSTALLER_VERSION_MAX},
             "verification": "Core computes the SHA-256 once, at publish, and stores it with the file size and modified time. At every serve it re-checks the path and the descriptor it sends, and recomputes the SHA-256 only when the size or modified time differ from the published ones. Any mismatch, missing file, symlink, module that is disabled or module no longer installed answers 404 with an empty body. Never a redirect.",
             "audit": "Strict rows on publish and unpublish (module core, provenance agent-downloads, object type agent-installer; the file name, size, SHA-256 and version, never a full path). No row per anonymous download: the rate limit belongs to the web application firewall.",
@@ -815,7 +846,7 @@ def agent_downloads_contract_metadata() -> dict[str, Any]:
         "audit": "Strict Core rows (module core, provenance agent-downloads): custom:agent-download-granted before a link is returned, custom:agent-download-served before the first byte (the download started; it does not say it finished). Non-strict: custom:agent-download-revoked and custom:agent-download-refused (identity refusals only). Never the link token, the link or the full path.",
         "errors": {"200": "the raw file", "401": "identity refused", "403": "plain-text connection", "404": "unknown, expired or other device's link, or a changed file", "429": "too many failed checks (Retry-After 60)", "503": "busy or a server fault (Retry-After 30)"},
         "core_does_not": "Core does not know what the file means, keep a copy, redirect, resume or serve ranges, or choose which file a device gets.",
-        "added_in": "1.0.0 (Core 1.18.37). Needs framework >=1.18.37. 1.1.0 (Core 1.18.39) adds publish_installer, unpublish_installer and the public installer route; needs framework >=1.18.39. Additive: nothing existing changed. Core 1.18.40 keeps 1.1.0: hash once at publish, 2 installer slots, no serve while the publisher is disabled. 1.2.0 (Core 1.18.60) adds installer_address, the per-server route /api/tfd/endpoint-agent/<part>/installer.msi and the url key on the publish result; needs framework >=1.18.60. Additive: every earlier result key is unchanged. REMOVED in Core 1.18.61 (version stays 1.2.0, every operation is kept): the fixed route /api/tfd/endpoint-agent/installer.msi; installer_address() is the only way to the address.",
+        "added_in": "1.0.0 (Core 1.18.37). Needs framework >=1.18.37. 1.1.0 (Core 1.18.39) adds publish_installer, unpublish_installer and the public installer route; needs framework >=1.18.39. Additive: nothing existing changed. Core 1.18.40 keeps 1.1.0: hash once at publish, 2 installer slots, no serve while the publisher is disabled. 1.2.0 (Core 1.18.60) adds installer_address, the per-server route /api/tfd/endpoint-agent/<part>/installer.msi and the url key on the publish result; needs framework >=1.18.60. Additive: every earlier result key is unchanged. REMOVED in Core 1.18.61 (version stays 1.2.0, every operation is kept): the fixed route /api/tfd/endpoint-agent/installer.msi; installer_address() is the only way to the address. 1.3.0 (Core 1.18.69) adds the read-only agent_api_address operation; needs framework >=1.18.69. Additive: every Endpoint Agent Management call, result key, route and audit row is unchanged. The only installer publisher stays endpoint-agent-management (AD-74); a second one waits for Johan's signed amendment.",
     }
 
 
@@ -828,6 +859,6 @@ def register_core_agent_downloads_capability():
         version=CAPABILITY_VERSION,
         provider=_PROVIDER,
         description="A short, device-bound download link for a file a verified module owns (an agent installer), served by Core over HTTPS, and the one public Endpoint Agent installer address.",
-        operations=("grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address"),
+        operations=("grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address", "agent_api_address"),
         metadata=agent_downloads_contract_metadata(),
     )

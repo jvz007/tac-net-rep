@@ -218,6 +218,8 @@ class TecTacRuntimeConfig(models.Model):
     # The random part of the first-install address of the Endpoint Agent installer (1.18.60), /api/tfd/endpoint-agent/<part>/installer.msi. Empty means
     # none made yet. Written only by agent_downloads (publish, installer_address, regenerate). Never a runtime setting, never logged, audited or returned.
     installer_address_part = models.CharField(max_length=64, blank=True, default="")
+    # The same for the Tec-Tac Agent installer (1.18.69), /api/tfd/tectac-agent/<part>/installer.msi. Same rules: written only by agent_downloads, never logged.
+    unified_installer_address_part = models.CharField(max_length=64, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="tec_tac_runtime_config_updates")
 

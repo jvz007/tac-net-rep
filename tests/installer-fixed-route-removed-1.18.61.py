@@ -412,8 +412,8 @@ must("DEPRECATED since 1.18.60" not in contracts_text and "is deprecated)" not i
 
 # (c) capability metadata
 meta = ad.agent_downloads_contract_metadata()
-must(ad.CAPABILITY_VERSION == "1.2.0" and meta["version"] == "1.2.0", "capability stays 1.2.0")
-must(meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address"], "operations unchanged")
+must(ad.CAPABILITY_VERSION == "1.3.0" and meta["version"] == "1.3.0", "capability is 1.3.0 since Core 1.18.69 (1.2.0 before)")
+must(meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address", "agent_api_address"], "operations unchanged")
 must("route" not in meta["installer"] and meta["installer"]["removed_route"]["path"] == "/api/tfd/endpoint-agent/installer.msi", "removed_route replaces route")
 must("removed in 1.2.x by Core 1.18.61" in meta["installer"]["removed_route"]["removed"] and "answers 404 like any unknown path" in meta["installer"]["removed_route"]["removed"], "removed text")
 must("deprecated" not in json.dumps(meta).lower(), "no deprecated text left in the capability metadata")
@@ -590,11 +590,11 @@ finally:
 # source order: shape check, then the read and compare, then the slot
 cls = views_src[views_src.index("class InstallerDownloadView"):]
 pos_shape = cls.index("ad.INSTALLER_PART_PATTERN.fullmatch(part)")
-pos_read = cls.index("stored = ad.get_installer_part()")
+pos_read = cls.index("stored = ad.get_installer_part(slot=slot)")
 pos_compare = cls.index("hmac.compare_digest(part.encode")
 pos_slot = cls.index("ad.acquire_slot(ad.INSTALLER_INFLIGHT_KEY")
 must(pos_shape < pos_read < pos_compare < pos_slot, "source order: shape, read, compare, slot")
-must(cls.count("return _empty(503") == 0 and cls.count("_unavailable(request)") >= 7, "every 503 on the route goes through _unavailable")
+must(cls.count("return _empty(503") == 0 and cls.count("_unavailable(request, self.masked_path)") >= 7, "every 503 on the route goes through _unavailable")
 must(views_src.count("_has_been_logged = True") == 1, "the flag is set in one helper")
 
 # docs

@@ -594,7 +594,7 @@ print("       chunk, ack and status answered 4xx and ordinary operations are unc
 
 # ============================================================ metadata, docs, contract rows
 cap = ops.tactical_operations_contract_metadata()
-must(ops.CAPABILITY_VERSION == "1.18.0" and cap["version"] == "1.18.0", cap["version"])
+must(ops.CAPABILITY_VERSION == "1.19.0" and cap["version"] == "1.19.0", cap["version"])
 must(cap["refusal_row_codes"] == list(ops.CORE_REFUSAL_ROW_CODES) and len(cap["refusal_row_codes"]) == 6, cap["refusal_row_codes"])
 must(cap["chunk_refusal_row_codes"] == list(ops.CHUNK_REFUSAL_ROW_CODES), cap["chunk_refusal_row_codes"])
 must(cap["refusal_codes_without_row_added_in_1_18_0"] == [] and "once per session and code" in cap["chunk_refusal_rows_added_in_1_18_0"], cap.keys())  # 1.18.35: the old key is back, empty

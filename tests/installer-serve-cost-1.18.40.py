@@ -252,7 +252,7 @@ PART = "P" * 32  # 1.18.61: the route needs a part; its store is stubbed for the
 
 def fetch(**kw):
     original = ad.get_installer_part
-    ad.get_installer_part = lambda create=False: PART
+    ad.get_installer_part = lambda create=False, slot="endpoint-agent": PART
     try:
         return V.InstallerDownloadView().get(request(**kw), part=PART)
     finally:
@@ -400,7 +400,7 @@ reset()
 publish()
 reads = [0]
 real_load = ad.load_installer
-ad.load_installer = lambda: (reads.__setitem__(0, reads[0] + 1), real_load())[1]
+ad.load_installer = lambda slot="endpoint-agent": (reads.__setitem__(0, reads[0] + 1), real_load(slot))[1]
 held = [fetch(), fetch()]
 must(all(r.status_code == 200 for r in held) and reads[0] == 2, "two served, two store reads")
 STORE_FAIL["read"] = True
@@ -577,7 +577,7 @@ for name in ("framwork/tec_tac/models.py", "framwork/tec_tac/contracts.py"):
 # metadata and docs
 meta = ad.agent_downloads_contract_metadata()
 json.dumps(meta)
-must(meta["version"] == "1.2.0" and meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address"], "capability version and operations (1.2.0 since Core 1.18.60 adds installer_address; the four earlier ones unchanged)")
+must(meta["version"] == "1.3.0" and meta["operations"] == ["grant_download", "revoke_download", "publish_installer", "unpublish_installer", "installer_address", "agent_api_address"], "capability version and operations (1.2.0 since Core 1.18.60 adds installer_address; the four earlier ones unchanged)")
 must(meta["installer"]["limits"]["installer_in_flight"] == 2 and meta["installer"]["limits"]["downloads_in_flight"] == 8, "limits")
 must("both installer slots are busy" in meta["installer"]["errors"]["503"] and "disabled" in meta["installer"]["errors"]["404"], "error text")
 must("only when the size or modified time differ" in meta["installer"]["verification"], "verification text")
