@@ -23,11 +23,13 @@ mr, LOG, finished, must, NOW = (G[k] for k in ("mr", "LOG", "finished", "must", 
 NAME = "securityWAF.guard-remove"
 
 
-def remove_job(job_id="j-un", result=None, reason="", refused=None, server_job_id="sm-1", **extra):
+def remove_job(job_id="j-un", result=None, reason="", refused=None, server_job_id="sm-1", classification=None, **extra):
     record = {"action": NAME, "server_job_id": server_job_id, "refused_reason": refused}
     if result is not None:
         record["result"] = result
         record["reason"] = reason
+    if classification is not None:
+        record["classification"] = classification
     return finished(id=job_id, action="remove", plugin_id="securityWAF", uninstall_action=record, **extra)
 
 
@@ -50,14 +52,16 @@ must(row["correlation_id"] == "module-replacement:uninstall:j-un", row["correlat
 must(row["strict"] is False, "non-strict like the other sweep rows")
 
 LOG.clear()
-must(sweep(remove_job("j-f", result="failed", reason="The action ended as failed. dpkg is busy")) == 1)
+must(sweep(remove_job("j-f", result="failed", reason="The action ended as failed. dpkg is busy", classification="validation_failed")) == 1)
 (row,) = LOG
-must(row["metadata"]["result"] == "failed" and "dpkg is busy" in row["metadata"]["reason"] and "failed." in row["message"], row)
+# 1.18.71: the reason is rebuilt from fixed sentences and the classification; the stored text (an old 1.18.70 job) never reaches the row
+must(row["metadata"]["result"] == "failed" and "dpkg is busy" not in repr(row) and "failed." in row["message"], row)
+must(row["metadata"]["reason"] == "The action did not succeed (validation_failed).", row["metadata"])
 
 LOG.clear()
 must(sweep(remove_job("j-t", result="timeout", reason="The action did not finish within 420 seconds and was cancelled.")) == 1)
 (row,) = LOG
-must(row["metadata"]["result"] == "timeout" and "timed out." in row["message"] and "420 seconds" in row["message"], row)
+must(row["metadata"]["result"] == "timeout" and "timed out." in row["message"] and "did not finish in time" in row["message"], row)
 
 LOG.clear()
 must(sweep(remove_job("j-r", refused="Action 'x' is not registered.", server_job_id=None)) == 1)
@@ -80,7 +84,7 @@ must(sweep(finished(id="j-none", action="remove", plugin_id="x", uninstall_actio
 must(sweep(finished(id="j-bad", action="remove", plugin_id="x", uninstall_action="waf.x")) == 0 and LOG == [], "not an object")
 must(sweep(finished(id="j-noname", action="remove", plugin_id="x", uninstall_action={"result": "succeeded"})) == 0 and LOG == [], "no action name")
 LOG.clear()
-for status in ("running", "queued", "dispatch_failed"):
+for status in ("running", "queued"):
     must(sweep(remove_job(f"j-{status}", result="succeeded", status=status)) == 0, status)
 install_like = finished(id="j-i", action="install", plugin_id="securityWAF", uninstall_action={"action": NAME, "result": "succeeded"})
 must(sweep(install_like) == 0 and LOG == [], "only a remove job owes the row")
@@ -97,9 +101,32 @@ LOG.clear()
 noisy = "x" * 2000 + "\n\x00\x1b[31mred"
 sweep(remove_job("j-n", result="failed", reason=noisy, parameters={"keep_previous_deb": True}, log_tail="SECRET LOG LINE"))
 (row,) = LOG
-must(len(row["metadata"]["reason"]) == 300 and all(32 <= ord(c) < 127 for c in row["message"]), row)
+must(len(row["metadata"]["reason"]) <= 200 and "xxxx" not in repr(row) and all(32 <= ord(c) < 127 for c in row["message"]), row)
 text = repr(row)
 must("keep_previous_deb" not in text and "SECRET LOG LINE" not in text, "no parameter or log text in the row")
+
+# ------------------------------------------------------------------------------------------ 1.18.71: not_run, dispatch_failed, secret-looking text, 200 characters
+LOG.clear()
+sweep(remove_job("j-nr", result="not_run", reason="x", status="failed", error="hand-back check failed"))
+must(uninstall_rows()[0]["metadata"]["result"] == "failed" and uninstall_rows()[0]["metadata"]["reason"] == mr._UNINSTALL_FIXED_REASONS["not_run"], LOG)
+LOG.clear()
+dispatch_failed = remove_job("j-df", status="dispatch_failed", error="sudo failed")
+must(sweep(dispatch_failed) == 1 and sweep(dispatch_failed) == 0, "one row, never a second")
+(row,) = LOG
+must(row["metadata"]["result"] == "failed" and row["metadata"]["reason"] == "The uninstall did not start, so the action did not run.", row)
+LOG.clear()
+must(sweep(finished(id="j-df2", action="remove", plugin_id="x", status="dispatch_failed")) == 0 and LOG == [], "no uninstall_action record means no row")
+must(sweep(finished(id="j-df3", action="install", plugin_id="x", status="dispatch_failed", uninstall_action={"action": NAME})) == 0, "only a remove job")
+LOG.clear()
+secret = "SECRET-TOKEN-abc123"
+sweep(remove_job("j-s", result="failed", reason=f"The action ended as failed. {secret} " + "y" * 5000, classification=f"{secret}"))
+row = LOG[0]
+must(secret not in repr(row) and len(row["metadata"]["reason"]) <= 200 and len(row["message"]) < 400, row)
+must(mr.UNINSTALL_REASON_MAX == 200)
+LOG.clear()
+sweep(remove_job("j-ref", refused="R" * 5000, server_job_id=None))
+must(len(LOG[0]["metadata"]["reason"]) <= 200, "Core's refused_reason is capped at 200 too")
+print("       not_run reads as failed with its own reason; a dispatch_failed remove job owes one row; text in a job file never reaches the row; 200 characters")
 
 # ------------------------------------------------------------------------------------------ the hand-back rows are unchanged
 LOG.clear()

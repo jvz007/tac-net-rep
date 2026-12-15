@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""1.18.70 regression (AD-90): ``queue_remove`` starts the module's ``uninstall_action`` once, through the server-maintenance runner.
+"""1.18.70 regression (AD-90), updated for 1.18.71 (the action is created, not dispatched, at queue time; one remove at a time): ``queue_remove`` starts the module's ``uninstall_action`` once, through the server-maintenance runner.
 
 Django-free. The real ``module_manager.queue_remove`` and the real ``server_maintenance.start_uninstall_action`` run over stubs: the
 installed plugin list, the registered action, the permission check and the root dispatch are replaced. Covered: the action runs once
@@ -11,6 +11,7 @@ by the module; public_job lets the new keys through.
 """
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import os
@@ -84,9 +85,19 @@ mm.installed_catalog = lambda: [{"id": mid, "managed": True} for mid in PLUGINS]
 v2.installed_catalog_v2 = lambda: [{"id": mid, "category": "premium", "enabled": False, "replaces": "", "managed": True, "protected": False,
                                     "legacy": False, "dependencies": {}, "runtime_requirements": [], "extension_version": "1.0.0"} for mid in PLUGINS]
 v2.enforce_core_lock = lambda *a, **k: None
-v2._iter_jobs = list
+v2._iter_jobs = lambda: [json.loads(p.read_text(encoding="utf-8")) for p in sorted(mm.JOBS_ROOT.glob("*.json"))] if mm.JOBS_ROOT.is_dir() else []
 mm._remove_hand_back = lambda plugin_id, confirm: ([], [])
-mm._dispatch = lambda job_id: None
+REMOVE_DISPATCHES = []
+REMOVE_DISPATCH_ERROR = []
+
+
+def fake_remove_dispatch(job_id):
+    if REMOVE_DISPATCH_ERROR:
+        raise mm.ModuleManagerError("Privileged module helper is not installed.")
+    REMOVE_DISPATCHES.append(job_id)
+
+
+mm._dispatch = fake_remove_dispatch
 mm.JOBS_ROOT = TMP / "jobs"
 mm.LOGS_ROOT = TMP / "logs"
 
@@ -112,7 +123,6 @@ def fake_dispatch(command, job_id, handover=None):
 
 
 sm._dispatch = fake_dispatch
-sm._resolve_secret_inputs = lambda action_id: None
 sm._public_job = lambda job, include_output=True: {"id": job["id"], "status": job["status"], "action": job["action"]}
 
 
@@ -121,7 +131,7 @@ def reset():
         if folder.is_dir():
             for f in folder.glob("*.json"):
                 f.unlink()
-    DISPATCHES.clear(); DISPATCH_ERROR.clear(); READ_COUNT.clear()
+    DISPATCHES.clear(); DISPATCH_ERROR.clear(); READ_COUNT.clear(); REMOVE_DISPATCHES.clear(); REMOVE_DISPATCH_ERROR.clear()
 
 
 def action(owner="waf", permission="waf.guard-remove", **extra):
@@ -148,17 +158,19 @@ reset()
 PLUGINS.clear(); PLUGINS["waf"] = "waf.guard-remove"
 ACTIONS["waf.guard-remove"] = action()
 result = mm.queue_remove("waf", requested_by="alice", actor=ALICE)
-must(len(DISPATCHES) == 1 and DISPATCHES[0][0] == "--dispatch", (DISPATCHES, result))
+must(DISPATCHES == [], "1.18.71: Core does not dispatch the action when the uninstall is queued")
+must(REMOVE_DISPATCHES == [result["id"]], "only the remove job is dispatched")
 job = stored_remove_job()
 ua = job["uninstall_action"]
-must(ua["action"] == "waf.guard-remove" and ua["server_job_id"] == DISPATCHES[0][1] and ua["refused_reason"] is None, ua)
+must(ua["action"] == "waf.guard-remove" and ua["server_job_id"] and ua["refused_reason"] is None, ua)
 must(job["warnings"] == [], job)
 must(result["uninstall_action"] == ua and result["warnings"] == [], "public_job carries the new keys")
 (sm_job,) = sm_jobs()
+must(sm_job["id"] == ua["server_job_id"] and sm_job["status"] == "queued" and sm_job["stage"] == "queued", "the server job is created and left queued")
 must(sm_job["parameters"] == {"keep_previous_deb": True}, "the action's own default, nothing passed in")
 must(sm_job["context"]["requested_by"] == "alice" and sm_job["context"]["source_module"] == "core", sm_job["context"])
 must(sm_job["owner_module"] == "waf" and sm_job["action"] == "waf.guard-remove", sm_job)
-print("       runs once, no parameters, for the uninstalling person; the 202 body and the job carry uninstall_action and warnings")
+print("       created once (queued, not dispatched), no parameters, for the uninstalling person; the 202 body and the job carry uninstall_action and warnings")
 
 # the action's own permission is not asked for, and the owner module does not need to be enabled (alice holds nothing but module-manager)
 must(sm_job["action_permission"] == "waf.guard-remove", "the permission is recorded on the job for cancel and read")
@@ -192,7 +204,8 @@ def blocked_case(label, setup, expect_text):
 
 blocked_case("missing", lambda: ACTIONS.clear(), "not registered")
 ACTIONS["waf.guard-remove"] = action()
-blocked_case("dispatch", lambda: DISPATCH_ERROR.append(1), "sudo failed")
+blocked_case("secret inputs", lambda: ACTIONS.update({"waf.guard-remove": action(secret_inputs=[{"name": "tok", "required": True}])}), "secret inputs")
+ACTIONS["waf.guard-remove"] = action()
 blocked_case("nopermission", lambda: None, "module-manager permission")
 must(DISPATCHES == [] and sm_jobs() == [], "a person without the module-manager permission starts nothing")
 blocked_case("foreign owner", lambda: ACTIONS.update({"waf.guard-remove": action(owner="other")}), "not registered by module")
@@ -217,6 +230,61 @@ must("secret internal path" not in json.dumps(job) and "unexpected error" in job
 sm._read_action = read_action
 print("       a refusal, a validation error, a dispatch failure and a missing action each still queue the remove job with a warning")
 
+# ------------------------------------------------------------------------------------------ 1.18.71: one remove at a time
+reset()
+ACTIONS["waf.guard-remove"] = action()
+first = mm.queue_remove("waf", requested_by="alice", actor=ALICE)
+must(len(sm_jobs()) == 1 and len(REMOVE_DISPATCHES) == 1)
+try:
+    mm.queue_remove("waf", requested_by="alice", actor=ALICE)
+    raise AssertionError("a second remove while one is queued must be refused")
+except mm.ModuleManagerError as exc:
+    must("already queued or running" in str(exc), exc)
+must(len(sm_jobs()) == 1 and len(list(mm.JOBS_ROOT.glob("*.json"))) == 1 and len(REMOVE_DISPATCHES) == 1, "the refused second remove created and dispatched nothing")
+for state in ("dispatched", "running"):
+    path = mm.JOBS_ROOT / f"{first['id']}.json"
+    data = json.loads(path.read_text(encoding="utf-8")); data["status"] = state; path.write_text(json.dumps(data), encoding="utf-8")
+    try:
+        mm.queue_remove("waf", requested_by="alice", actor=ALICE)
+        raise AssertionError(f"refused while {state}")
+    except mm.ModuleManagerError:
+        pass
+# another module is not blocked; a finished or failed remove does not block
+PLUGINS["other"] = ""
+mm.queue_remove("other", requested_by="alice", actor=ALICE)
+for state in ("succeeded", "failed", "dispatch_failed"):
+    path = mm.JOBS_ROOT / f"{first['id']}.json"
+    data = json.loads(path.read_text(encoding="utf-8")); data["status"] = state; path.write_text(json.dumps(data), encoding="utf-8")
+    mm.queue_remove("waf", requested_by="alice", actor=ALICE)
+    for p in list(mm.JOBS_ROOT.glob("*.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        if p.name != f"{first['id']}.json" and d["plugin_id"] == "waf":
+            p.unlink()
+PLUGINS.pop("other")
+lock_src = inspect.getsource(mm._RemoveQueueLock) + inspect.getsource(mm.queue_remove)
+must("LOCK_EX" in lock_src and "remove.lock" in lock_src, "a flock on a lock file in the module-manager state folder")
+body = inspect.getsource(mm.queue_remove)
+must(body.index("_RemoveQueueLock()") < body.index("_remove_already_pending") < body.index("_start_uninstall_action") < body.index("_new_job(payload)") < body.index("_dispatch(job"),
+     "check, server job and remove job file are written under the lock; the dispatch is after it")
+print("       a second remove is refused while one is queued, dispatched or running; it creates nothing")
+
+# ------------------------------------------------------------------------------------------ 1.18.71: the remove job cannot be dispatched
+reset()
+REMOVE_DISPATCH_ERROR.append(1)
+try:
+    mm.queue_remove("waf", requested_by="alice", actor=ALICE)
+    raise AssertionError("the dispatch error still reaches the caller")
+except mm.ModuleManagerError:
+    pass
+job = stored_remove_job()
+must(job["status"] == "dispatch_failed", job)
+must(job["uninstall_action"]["result"] == "not_run" and "did not run" in job["uninstall_action"]["reason"], job["uninstall_action"])
+must(sm_jobs() == [] and DISPATCHES == [], "the never-started server job is deleted; it was never dispatched")
+reset()
+mm.queue_remove("waf", requested_by="alice", actor=ALICE)  # dispatch works again: the earlier failure does not block a retry
+must(len(sm_jobs()) == 1)
+print("       when the remove job cannot be dispatched, the unstarted action job is deleted and not_run is recorded")
+
 # ------------------------------------------------------------------------------------------ the manifest decides which action
 reset()
 PLUGINS["waf"] = "waf.guard-remove"
@@ -239,8 +307,6 @@ try:
     raise AssertionError("start() still checks the action's own permission")
 except sm.ServerMaintenancePermissionDenied:
     pass
-import inspect
-
 must("start_uninstall_action" not in dir(sm.ServerMaintenanceProvider), "not an operation of the public provider")
 must(list(inspect.signature(sm.ServerMaintenanceProvider.start).parameters) == ["self", "action", "parameters", "context", "user"], "start() keeps its signature")
 print("       the manifest decides the action; the public start() keeps its permission check and signature")

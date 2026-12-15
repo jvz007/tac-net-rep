@@ -454,7 +454,7 @@ def _uninstall_action(payload: dict, plugin_type: str, plugin_id: str, server_ac
     runs once, with no parameters, when the module is uninstalled. Extensions only. The value is one string ``<module_id>.<action>``
     (not a list), it must name an action the same manifest declares, the module must also declare publisher_permissions
     ``server_maintenance.register``, and the action must need nothing from a person: no required parameter without a default and no
-    ``waits_for_person``. Returns the action id, or ``""`` when the key is absent."""
+    ``waits_for_person``, and no ``secret_inputs`` (1.18.71). Returns the action id, or ``""`` when the key is absent."""
     if "uninstall_action" not in payload:
         return ""
     if plugin_type != "extension":
@@ -475,6 +475,9 @@ def _uninstall_action(payload: dict, plugin_type: str, plugin_id: str, server_ac
         raise RegistryError(f"Manifest uninstall_action {value!r} is not one of the module's own server_maintenance_actions.")
     if entry.get("waits_for_person"):
         raise RegistryError(f"Uninstall action {value!r} may not set waits_for_person: an uninstall cannot wait for a person.")
+    if entry.get("secret_inputs"):
+        # 1.18.71: the root remove job dispatches the action, and a root dispatch cannot hand secrets over.
+        raise RegistryError(f"Uninstall action {value!r} may not list secret_inputs: a root dispatch cannot hand secrets over.")
     for name, spec in (entry.get("parameters") or {}).items():
         if isinstance(spec, dict) and spec.get("required") and "default" not in spec:
             raise RegistryError(f"Uninstall action {value!r} runs with no parameters, so parameter {name!r} needs a default or may not be required.")

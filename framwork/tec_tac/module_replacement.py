@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -356,7 +357,16 @@ ACTION_CONFLICT_RESOLVED = "custom:module-replacement-conflict-resolved"
 ACTION_SWITCH_FAILED = "custom:module-replacement-switch-failed"
 # 1.18.70 (AD-90): the standard ``uninstall`` action, one row per uninstall that ran the module's uninstall action.
 ACTION_UNINSTALL = "uninstall"
-UNINSTALL_REASON_MAX = 300
+UNINSTALL_REASON_MAX = 200  # 1.18.71: was 300
+_UNINSTALL_CLASSIFICATION_RE = re.compile(r"^[a-z_]{1,40}$")
+# 1.18.71: the audit reason is built from these fixed sentences, never from text a job file carries.
+_UNINSTALL_FIXED_REASONS = {
+    "failed": "The action did not succeed.",
+    "timeout": "The action did not finish in time and was cancelled.",
+    "not_found": "The action's job could not be checked, so its result is unknown.",
+    "not_run": "The uninstall could not go on, so the action did not run.",
+}
+UNINSTALL_DISPATCH_FAILED_REASON = "The uninstall did not start, so the action did not run."
 
 # The outcome sweep looks back this far and at this many job files per scheduler tick (1.17.12).
 AUDIT_WINDOW_DAYS = 7
@@ -508,20 +518,28 @@ def _uninstall_action_rows(job: Mapping[str, Any], subject: str, base: dict) -> 
     not_found, which reads as failed), ``refused`` when Core could not start the action, and failed when the remove job ended
     before it waited. The row carries the action name, the result and a plain reason; never a parameter or log text."""
     record = job.get("uninstall_action")
-    if job.get("action") != "remove" or job.get("status") not in ("succeeded", "failed") or not isinstance(record, Mapping):
+    status = job.get("status")
+    if job.get("action") != "remove" or status not in ("succeeded", "failed", "dispatch_failed") or not isinstance(record, Mapping):
         return []
     name = _plain(record.get("action"), 128)
     if not name:
         return []
     refused = _plain(record.get("refused_reason"), UNINSTALL_REASON_MAX)
     result = _plain(record.get("result"), 20)
-    reason = _plain(record.get("reason"), UNINSTALL_REASON_MAX)
+    reason = ""
     if refused:
         result, reason = "refused", refused
-    elif result == "not_found":
-        result = "failed"
-    elif result not in ("succeeded", "failed", "timeout"):
+    elif status == "dispatch_failed":
+        result, reason = "failed", UNINSTALL_DISPATCH_FAILED_REASON
+    elif result in _UNINSTALL_FIXED_REASONS:
+        reason = _UNINSTALL_FIXED_REASONS[result]
+        classification = record.get("classification")
+        if result == "failed" and isinstance(classification, str) and _UNINSTALL_CLASSIFICATION_RE.fullmatch(classification):
+            reason = f"{reason[:-1]} ({classification})."
+        result = "timeout" if result == "timeout" else "failed"  # not_found and not_run read as failed
+    elif result != "succeeded":
         result, reason = "failed", "The uninstall ended before the action was waited for."
+    reason = reason[:UNINSTALL_REASON_MAX]
     if result == "succeeded":
         message = f"Uninstall action {name} of module {subject} succeeded."
     else:
@@ -571,7 +589,12 @@ def audit_finished_jobs(*, now: datetime | None = None, jobs=None, model: Mappin
         horizon = now.timestamp() - AUDIT_WINDOW_DAYS * 86400
         candidates = []
         for job in jobs:
-            if not isinstance(job, Mapping) or job.get("status") not in ("succeeded", "failed"):
+            if not isinstance(job, Mapping):
+                continue
+            # 1.18.71: a remove job that could not be dispatched still owes its uninstall row (the action did not run).
+            if job.get("status") not in ("succeeded", "failed") and not (
+                job.get("status") == "dispatch_failed" and job.get("action") == "remove" and isinstance(job.get("uninstall_action"), Mapping)
+            ):
                 continue
             when = _parse_when(job.get("finished_at"))
             if when is not None and when.timestamp() >= horizon:

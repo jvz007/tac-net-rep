@@ -563,6 +563,84 @@ def read_job_log(job_id, user, part: str = "all"):
         safe_id, _logs_root(), suffixes, job, _sensitive_values(job), kind="server-maintenance", action=str(job.get("action") or ""), module="")
 
 
+def _audit_secret_handover(*, job_id: str, action_def: dict, owner_module: str | None, names: list[str], user, context: dict) -> None:
+    """One strict Core audit row for a start that hands secrets over, written BEFORE the job file and the dispatch (1.3.0). A
+    hand-over that cannot be audited is not made. Names only, never a value."""
+    from . import audit
+
+    actor = user if getattr(user, "is_authenticated", False) else audit.service_audit_actor(module_id="core", service="server-maintenance", identity="secret-handover")
+    try:
+        audit.record(
+            actor=actor, module_id="core", action="run", object_type="server_maintenance_job", object_id=job_id,
+            message=f"Secrets were handed to server-maintenance action {action_def.get('id')} for job {job_id}.",
+            metadata={"job_id": job_id, "action": str(action_def.get("id") or ""), "owner_module": owner_module, "secret_names": list(names)},
+            operation_context=context, strict=True,
+        )
+    except Exception as exc:
+        raise ServerMaintenanceError(
+            "The secrets were not handed over because the hand-over could not be audited.", job_id=job_id, classification="audit_failed"
+        ) from exc
+
+
+def _validate_start(action, parameters, context, user, *, check_permission: bool):
+    """The shared validation of a start (1.18.71): returns ``(action_def, owner_module, operation_context, normalized, public_parameters,
+    job_id)``; it writes no job file, resolves no secret and dispatches nothing. The secret hand-over is NOT done here: the code-object
+    guard of ``_resolve_secret_inputs`` accepts only ``ServerMaintenanceProvider.start`` as its caller (1.18.71 rebuild). ``check_permission`` False (only ``start_uninstall_action``, after its own
+    re-checks) skips the action's own permission and the owner-enabled check. It is a module-level private function on purpose: the
+    capability handle (``ServerMaintenanceProvider``) has no callable that can skip either check."""
+    action_def = _read_action(action)
+    permission = _action_permission(action_def)
+    owner_module = _action_owner(action_def)
+    operation_context = None
+    if permission and check_permission:
+        operation_context = _validate_context(context)
+        _require_action_permission(user=user, action_id=str(action_def["id"]), permission=permission, owner_module=owner_module, operation="start", context=operation_context)
+        if owner_module:
+            from . import module_state
+
+            try:
+                owner_enabled = bool(module_state.is_enabled(owner_module))
+            except Exception:
+                owner_enabled = False
+            if not owner_enabled:
+                raise ServerMaintenanceValidationError(
+                    f"Module {owner_module!r}, which owns action {str(action_def['id'])!r}, is not enabled.", classification="action_disabled"
+                )
+    normalized, public_parameters = _normalize_parameters(action_def, parameters)
+    if operation_context is None:
+        operation_context = _validate_context(context)
+    return action_def, owner_module, operation_context, normalized, public_parameters, str(uuid.uuid4())
+
+
+def _build_payload(action_def, owner_module, operation_context, normalized, public_parameters, job_id, handover):
+    """The queued job payload (1.18.71). Names of handed-over secrets only, never a value."""
+    permission = _action_permission(action_def)
+    return {
+        "schema": 1,
+        "id": job_id,
+        "action": str(action_def["id"]),
+        "action_revision": str(action_def.get("revision") or "1"),
+        "action_permission": permission,
+        "action_signals": _action_signals(action_def),
+        "action_waits_for_person": action_def.get("waits_for_person") is True,
+        "secret_inputs": list(handover.names) if handover is not None else [],  # names only, never a value
+        "owner_module": owner_module,
+        "status": "queued",
+        "stage": "queued",
+        "created_at": _utcnow(),
+        "started_at": None,
+        "finished_at": None,
+        "cancel_requested_at": None,
+        "context": operation_context,
+        "parameters": normalized,
+        "public_parameters": public_parameters,
+        "lock": {"scope": "global", "state": "pending", "acquired_at": None},
+        "signals": [],
+        "exit_result": None,
+        "failure": None,
+    }
+
+
 class ServerMaintenanceProvider:
     """Public provider contract for ``core.server_maintenance`` 1.x."""
 
@@ -572,60 +650,12 @@ class ServerMaintenanceProvider:
         writes a best-effort Core audit row (never the parameters) and creates no job. A permissioned action whose
         ``owner_module`` is not enabled is refused (``action_disabled``). An action with no permission, and a caller that passes
         no user, behave as in 1.0.0."""
-        return self._start(action=action, parameters=parameters, context=context, user=user, check_permission=True)
-
-    def _start(self, *, action: str, parameters: dict | None, context: dict, user, check_permission: bool) -> dict:
-        """The code behind ``start``. ``check_permission`` False (1.18.70, only ``start_uninstall_action``) skips the action's own
-        permission and the owner-enabled check; every other step is the same."""
-        action_def = _read_action(action)
-        permission = _action_permission(action_def)
-        owner_module = _action_owner(action_def)
-        operation_context = None
-        if permission and check_permission:
-            operation_context = _validate_context(context)
-            _require_action_permission(user=user, action_id=str(action_def["id"]), permission=permission, owner_module=owner_module, operation="start", context=operation_context)
-            if owner_module:
-                from . import module_state
-
-                try:
-                    owner_enabled = bool(module_state.is_enabled(owner_module))
-                except Exception:
-                    owner_enabled = False
-                if not owner_enabled:
-                    raise ServerMaintenanceValidationError(
-                        f"Module {owner_module!r}, which owns action {str(action_def['id'])!r}, is not enabled.", classification="action_disabled"
-                    )
-        normalized, public_parameters = _normalize_parameters(action_def, parameters)
-        if operation_context is None:
-            operation_context = _validate_context(context)
-        job_id = str(uuid.uuid4())
+        action_def, owner_module, operation_context, normalized, public_parameters, job_id = _validate_start(
+            action, parameters, context, user, check_permission=True)
         handover = _resolve_secret_inputs(str(action_def["id"]))  # 1.3.0: before any job file; a missing required secret creates no job
         if handover is not None:
-            self._audit_secret_handover(job_id=job_id, action_def=action_def, owner_module=owner_module, names=handover.names, user=user, context=operation_context)
-        payload = {
-            "schema": 1,
-            "id": job_id,
-            "action": str(action_def["id"]),
-            "action_revision": str(action_def.get("revision") or "1"),
-            "action_permission": permission,
-            "action_signals": _action_signals(action_def),
-            "action_waits_for_person": action_def.get("waits_for_person") is True,
-            "secret_inputs": list(handover.names) if handover is not None else [],  # names only, never a value
-            "owner_module": owner_module,
-            "status": "queued",
-            "stage": "queued",
-            "created_at": _utcnow(),
-            "started_at": None,
-            "finished_at": None,
-            "cancel_requested_at": None,
-            "context": operation_context,
-            "parameters": normalized,
-            "public_parameters": public_parameters,
-            "lock": {"scope": "global", "state": "pending", "acquired_at": None},
-            "signals": [],
-            "exit_result": None,
-            "failure": None,
-        }
+            _audit_secret_handover(job_id=job_id, action_def=action_def, owner_module=owner_module, names=handover.names, user=user, context=operation_context)
+        payload = _build_payload(action_def, owner_module, operation_context, normalized, public_parameters, job_id, handover)
         _atomic_job(_jobs_root() / f"{job_id}.json", payload)
         try:
             if handover is None:
@@ -658,24 +688,6 @@ class ServerMaintenanceProvider:
             _atomic_job(_jobs_root() / f"{job_id}.json", payload)
             raise
         return self.get_job(job_id=job_id, context=operation_context)
-
-    def _audit_secret_handover(self, *, job_id: str, action_def: dict, owner_module: str | None, names: list[str], user, context: dict) -> None:
-        """One strict Core audit row for a start that hands secrets over, written BEFORE the job file and the dispatch (1.3.0). A
-        hand-over that cannot be audited is not made. Names only, never a value."""
-        from . import audit
-
-        actor = user if getattr(user, "is_authenticated", False) else audit.service_audit_actor(module_id="core", service="server-maintenance", identity="secret-handover")
-        try:
-            audit.record(
-                actor=actor, module_id="core", action="run", object_type="server_maintenance_job", object_id=job_id,
-                message=f"Secrets were handed to server-maintenance action {action_def.get('id')} for job {job_id}.",
-                metadata={"job_id": job_id, "action": str(action_def.get("id") or ""), "owner_module": owner_module, "secret_names": list(names)},
-                operation_context=context, strict=True,
-            )
-        except Exception as exc:
-            raise ServerMaintenanceError(
-                "The secrets were not handed over because the hand-over could not be audited.", job_id=job_id, classification="audit_failed"
-            ) from exc
 
     def get_job(self, *, job_id: str, context: dict) -> dict:
         _validate_context(context)
@@ -831,7 +843,11 @@ _PROVIDER = ServerMaintenanceProvider()
 
 
 def start_uninstall_action(*, plugin_id: str, action_id: str, actor) -> dict:
-    """Start a module's ``uninstall_action`` once, with no parameters, for the person who uninstalls it (1.18.70, AD-90).
+    """Create the job of a module's ``uninstall_action``, with no parameters, for the person who uninstalls it (1.18.70, AD-90).
+
+    1.18.71: the job is created (status queued) but NOT dispatched. The root remove job dispatches it once it holds the lifecycle lock and
+    its checks have passed, so the action runs at most once and never when the uninstall cannot go on. An action that lists
+    ``secret_inputs`` is refused (a root dispatch cannot hand secrets over).
 
     Core-internal: it is not an operation of the public provider, so the ``core.server_maintenance`` contract does not change. It
     shares ``start``'s code but does not ask for the action's own permission, so it re-checks what stands in its place: the actor
@@ -853,7 +869,30 @@ def start_uninstall_action(*, plugin_id: str, action_id: str, actor) -> dict:
         raise ServerMaintenanceValidationError(f"Action {declared!r} is not registered by module {plugin_id!r}.", classification="validation_failed")
     name = str(getattr(actor, "username", "") or "").strip() or "system"
     context = {"source_module": "core", "source_action": "module.uninstall", "requested_by": name}
-    return ServerMaintenanceProvider()._start(action=declared, parameters=None, context=context, user=actor, check_permission=False)
+    if action_def.get("secret_inputs"):
+        raise ServerMaintenanceValidationError(
+            f"Action {declared!r} lists secret inputs, and a root dispatch cannot hand secrets over, so it was not started.", classification="validation_failed"
+        )
+    parts = _validate_start(declared, None, context, actor, check_permission=False)
+    payload = _build_payload(*parts, None)  # no secret inputs here (refused above)
+    # 1.18.71: the job is created, not dispatched. The root remove job dispatches it after it holds the lifecycle lock.
+    _atomic_job(_jobs_root() / f"{payload['id']}.json", payload)
+    return _public_job(payload, include_output=False)
+
+
+def discard_unstarted_job(job_id) -> bool:
+    """Delete a server-maintenance job file that was created but never dispatched (1.18.71; Core-internal, not a provider operation).
+    Only a job still ``queued`` with no claimed copy is removed. Never raises. True when a file was removed."""
+    try:
+        safe_id = _safe_job_id(str(job_id))
+        path = _jobs_root() / f"{safe_id}.json"
+        job = _read_job(safe_id)
+        if str(job.get("status")) != "queued" or (_state_root() / "running" / safe_id).exists():
+            return False
+        path.unlink()
+        return True
+    except (ServerMaintenanceError, OSError, ValueError):
+        return False
 
 
 def register_core_server_maintenance_capability():

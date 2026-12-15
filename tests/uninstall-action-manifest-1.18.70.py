@@ -107,6 +107,8 @@ must("server_maintenance.register" in reg_missing, reg_missing)
 must("no parameters" in refused({"uninstall_action": "waf.guard-remove"}, actions=[sm_action("waf.guard-remove", parameters={"target": {"type": "string", "required": True}})]))
 must("no parameters" in refused({"uninstall_action": "waf.guard-remove"}, actions=[sm_action("waf.guard-remove", parameters={"ok": {"type": "boolean", "default": True}, "need": {"type": "integer", "required": True}})]))
 must("waits_for_person" in refused({"uninstall_action": "waf.guard-remove"}, actions=[sm_action("waf.guard-remove", waits_for_person=True, signals=["continue"], timeout_seconds=600)]))
+must("secret_inputs" in refused({"uninstall_action": "waf.guard-remove"}, actions=[sm_action("waf.guard-remove", secret_inputs=[{"name": "api_key", "required": True}])]), "1.18.71: a root dispatch cannot hand secrets over")
+must(load({"uninstall_action": "waf.guard-remove"}, actions=[sm_action("waf.guard-remove", secret_inputs=[])]).uninstall_action == "waf.guard-remove", "an empty list lists none")
 print("       refused: undeclared, another module's id, a list or second action, a reportset, no actions key, no register permission, a required parameter without a default, waits_for_person")
 
 # the root job helper does not validate manifest keys itself (it reads only the key it needs, from the root-owned manifest)

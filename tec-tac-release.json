@@ -1,7 +1,7 @@
 {
   "schema": 2,
   "component": "framework",
-  "version": "1.18.70",
+  "version": "1.18.71",
   "publisher_id": "tech_flow_dynamics-dev",
   "key_id": "tech-key-dev-1025",
   "algorithm": "Ed25519",
@@ -37,14 +37,14 @@
       "sha256": "3f24fddff54cfb23b4972461716c0ede37a3bd69397e1b4f7c1c6ab283ad03b3"
     },
     {
-      "path": "RELEASE_NOTES_1.18.70.md",
-      "size": 9007,
-      "sha256": "71a71fb6918415d40e380d6ead4d7594e3a7c12c9320661b93fedd8cfdca3874"
+      "path": "RELEASE_NOTES_1.18.71.md",
+      "size": 13060,
+      "sha256": "4214d66c50a35503c7950c76908400e8394a3119989f3360a43795f5792c1af5"
     },
     {
       "path": "VERSION",
       "size": 7,
-      "sha256": "b584d150a7dbf3f4b75b26a04a9153f126fcf6d082aa547bde2426b934b36267"
+      "sha256": "1b1bbcc8c0b05913feeccfd6a1361112078ad1abe8ed19f0491af758ecd418a7"
     },
     {
       "path": "bootstrap-modules/.gitkeep",
@@ -2097,6 +2097,11 @@
       "sha256": "4ccb788a1202167ae771c2eee79a0cd2f7063dfb7159347f16a54e7dc204d421"
     },
     {
+      "path": "docs/releases/RELEASE_NOTES_1.18.70.md",
+      "size": 9007,
+      "sha256": "71a71fb6918415d40e380d6ead4d7594e3a7c12c9320661b93fedd8cfdca3874"
+    },
+    {
       "path": "docs/releases/RELEASE_NOTES_1.18.8.md",
       "size": 14282,
       "sha256": "228cc354b6fe5f7da8aa2fb810cf3230b7e0f98d742dffba175cb8e9c9b85113"
@@ -2228,8 +2233,8 @@
     },
     {
       "path": "docs/server-maintenance-capability.md",
-      "size": 29410,
-      "sha256": "d5257ef65c9b688c10523e24fc955f182e7fcb75ba52bf4308fe8f5cd2669631"
+      "size": 30259,
+      "sha256": "a9798494182cecab28553759c5b38f58ecdb7bebff17214358512d2dc4636217"
     },
     {
       "path": "docs/session-security.md",
@@ -2598,8 +2603,8 @@
     },
     {
       "path": "framwork/tec_tac/contracts.py",
-      "size": 619274,
-      "sha256": "f045a2ca275a07b53c2d7ca66cf096572564114474c80bab783f099728b69a97"
+      "size": 619920,
+      "sha256": "1eed8797943f182de26822df14c320f5dda41c7ca2b139d560f0ec89bf34739e"
     },
     {
       "path": "framwork/tec_tac/dashboard_views.py",
@@ -3108,8 +3113,8 @@
     },
     {
       "path": "framwork/tec_tac/module_manager.py",
-      "size": 39667,
-      "sha256": "291f0fdeadc95a04dc4e2e5dcedc3a163665693b8590c250860f0bb0dbad17af"
+      "size": 42836,
+      "sha256": "3a6e9ccffcf9117e075ead64bb0f1ab1133405208c5f41b08f1c720a5b9fa3f0"
     },
     {
       "path": "framwork/tec_tac/module_manager_v2.py",
@@ -3128,8 +3133,8 @@
     },
     {
       "path": "framwork/tec_tac/module_replacement.py",
-      "size": 45943,
-      "sha256": "a82ceb1649dda811a18ad2fda4b82ad83e72172a25255618c698bec488d8ce0b"
+      "size": 47375,
+      "sha256": "76191c7e0a9fdca24fc9399a10638ff44fdfa00a8dbd615787b66913348e2e6d"
     },
     {
       "path": "framwork/tec_tac/module_repository.py",
@@ -3228,8 +3233,8 @@
     },
     {
       "path": "framwork/tec_tac/registry.py",
-      "size": 76634,
-      "sha256": "a60b047b5e04a4b8517ff591321c4f3b5f0e784a7c6c2220d792460048a44a2c"
+      "size": 76942,
+      "sha256": "496786bd7a2cf4d6cfa013ba67fa7aea39b9fcb0b6a8193b617836dfa7a198a9"
     },
     {
       "path": "framwork/tec_tac/reporting.py",
@@ -3358,8 +3363,8 @@
     },
     {
       "path": "framwork/tec_tac/server_maintenance.py",
-      "size": 48730,
-      "sha256": "15267c9c43f7c91a5adc8a4e7895ec45919cca22d858aa2cf0d0e0a1446f7ec4"
+      "size": 51005,
+      "sha256": "96049fa9c6eed6b2ea4781870c44a9ef2f7c194d32e74bd38a526830d3610c9f"
     },
     {
       "path": "framwork/tec_tac/server_maintenance_views.py",
@@ -3518,8 +3523,8 @@
     },
     {
       "path": "install.sh",
-      "size": 100000,
-      "sha256": "09b5a5efa4dbbb06613652809d2ceb087af44b7d7548649ae94f54858a9a0853"
+      "size": 100266,
+      "sha256": "92699656aebba93638b695769180be160e1c2123a0aba81e916a04167421b9f3"
     },
     {
       "path": "reportsets/.gitkeep",
@@ -3578,8 +3583,8 @@
     },
     {
       "path": "scripts/module-job-helper.py",
-      "size": 60966,
-      "sha256": "28325a4d83708ee6123b5955863815abc509e556990e0b211fa9597506bc5741"
+      "size": 70329,
+      "sha256": "7ccd0fefc92f786fa019601f002e025729afeeda7d4e125e169556e1ca0c9ca0"
     },
     {
       "path": "scripts/module-v2-job-helper.py",
@@ -3714,7 +3719,7 @@
     {
       "path": "tec_tac_package.json",
       "size": 166,
-      "sha256": "12656690e94a98998c138fda5f0d63e03c90bb3b67370681a91d08c81040984a"
+      "sha256": "9fe35dfa63856172ddbf4221ef8a0998877d7d7b04defe04239c3a02aa69b3f5"
     },
     {
       "path": "templates/plugin/extension/tec_tac.json",
@@ -5532,6 +5537,11 @@
       "sha256": "4c43a8f2098ce2e47fbf3579d8d33cc0f2cfaa7ccf2cfc4eafd5bad3b5ce6b3f"
     },
     {
+      "path": "tests/legacy/version-1.18.70.py",
+      "size": 3456,
+      "sha256": "9fc889db730f4798ce6c73cc248811086c07207f4b97b3075da49a3b7e2bb80e"
+    },
+    {
       "path": "tests/legacy/version-1.18.8.py",
       "size": 4244,
       "sha256": "4d4c7440df55c7e4d595921c1773622478a7f9ab286abf4b6a7c223b0611a213"
@@ -6363,8 +6373,8 @@
     },
     {
       "path": "tests/release-integrity.sh",
-      "size": 7064,
-      "sha256": "e2c779312b1fb6448ad8d7730a5bfd5214bbabf5bf8f4ac001b284ffac6bf2aa"
+      "size": 7126,
+      "sha256": "aba590f7ad34cc74a3ab1e8885e8f8fee49d6aec01fd39d0485f7bbac8e287fc"
     },
     {
       "path": "tests/replacement-registration-statement-1.17.68.py",
@@ -8778,28 +8788,33 @@
     },
     {
       "path": "tests/uninstall-action-audit-1.18.70.py",
-      "size": 7266,
-      "sha256": "3b04998ac9db474c065e9950b83faa05336bc9a3b330de8659cf1b1b72bc173f"
+      "size": 9417,
+      "sha256": "88d0519aa12dba97be2b79d4f63925eb4add7a674741f421b45b4af6d2d15599"
     },
     {
       "path": "tests/uninstall-action-contract-1.18.70.py",
-      "size": 5112,
-      "sha256": "a887e2733775ab8bc298d5313c7f14e58994532c3f048e1d0f0e47baa0d4c98e"
+      "size": 5248,
+      "sha256": "00eca3340e4dd4f1fe522610869457fb0fbc34e8be4f7bd5fe8b3d0fe3e44bab"
+    },
+    {
+      "path": "tests/uninstall-action-hardening-1.18.71.py",
+      "size": 14370,
+      "sha256": "80f0bf5b453f719dba94a6dcfdaa73a076ae097b0382555731030ecd4b3c0606"
     },
     {
       "path": "tests/uninstall-action-helper-1.18.70.py",
-      "size": 12950,
-      "sha256": "a8ff7580dd443b0408c11d5423f25410287ab79c8813af117016a27bff0c1fc2"
+      "size": 25890,
+      "sha256": "b30276005538d9dbe06ce57a37ecf1e65afb04944bf11351de923e7f6ab7c0cc"
     },
     {
       "path": "tests/uninstall-action-manifest-1.18.70.py",
-      "size": 6873,
-      "sha256": "4395393ed6d9af5187c1be729015067a96e5723f4e748b92567c6dd32a0700a7"
+      "size": 7276,
+      "sha256": "6e56e1be0cc7d8ceb7a139601471650d42c1f9216a9ca8dacb27830a57b49596"
     },
     {
       "path": "tests/uninstall-action-queue-1.18.70.py",
-      "size": 11828,
-      "sha256": "de2fcd0a284cd9e07b9c12862dd61bce6f527d40cfd9b28c6a8892a1b47c326b"
+      "size": 16024,
+      "sha256": "f725799b00af3c8c98f7732fccdf23c3dc784b8e425448384e45e522e33be320"
     },
     {
       "path": "tests/update-source-1.17.2.py",
@@ -8842,9 +8857,9 @@
       "sha256": "9fc70da5923a2808e009896ff1fce0abb1ae507e847cf28b05faea1575d30714"
     },
     {
-      "path": "tests/version-1.18.70.py",
-      "size": 3456,
-      "sha256": "9fc889db730f4798ce6c73cc248811086c07207f4b97b3075da49a3b7e2bb80e"
+      "path": "tests/version-1.18.71.py",
+      "size": 3311,
+      "sha256": "1f8dddc58de067f6d1488197f685ec5f87f4389894d1501af9b22e49a6cd1c43"
     },
     {
       "path": "tests/version-rebuild-ordering.py",

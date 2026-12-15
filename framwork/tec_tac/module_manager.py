@@ -679,9 +679,11 @@ def _remove_hand_back(plugin_id: str, confirm_without_hand_back=None) -> tuple[l
 
 
 def _start_uninstall_action(plugin_id: str, actor) -> dict:
-    """Start the module's ``uninstall_action`` once (1.18.70, AD-90) and return the job fields that record it: ``uninstall_action``
-    {action, server_job_id, refused_reason} and ``warnings``. A module with no such key returns ``{}``. A refusal, a validation
-    error or a failed dispatch never stops the uninstall: it becomes a plain warning and the remove job is still queued."""
+    """Create the module's ``uninstall_action`` job once (1.18.70, AD-90) and return the job fields that record it: ``uninstall_action``
+    {action, server_job_id, refused_reason} and ``warnings``. A module with no such key returns ``{}``. 1.18.71: the server-maintenance job
+    is only created here (status queued); the root remove job dispatches it after it holds the lifecycle lock and its checks have passed.
+    A refusal, a validation error or a failure to create the job never stops the uninstall: it becomes a plain warning and the remove
+    job is still queued."""
     spec = next((p for p in get_plugins() if p.plugin_type == "extension" and p.plugin_id == plugin_id), None)
     action_id = str(getattr(spec, "uninstall_action", "") or "")
     if not action_id:
@@ -695,13 +697,67 @@ def _start_uninstall_action(plugin_id: str, actor) -> dict:
         job_id = str(started.get("id") or "") if isinstance(started, dict) else ""
         record["server_job_id"] = job_id or None
     except server_maintenance.ServerMaintenanceError as exc:
-        record["refused_reason"] = (str(exc).strip() or exc.__class__.__name__)[:300]
+        record["refused_reason"] = (str(exc).strip() or exc.__class__.__name__)[:200]
     except Exception:
         logger.exception("Uninstall action %s of module %s could not be started.", action_id, plugin_id)
         record["refused_reason"] = "An unexpected error stopped it; the Core log has the detail."
     if record["refused_reason"]:
         warnings.append(f"The uninstall action {action_id} did not run: {record['refused_reason']} The module is still being uninstalled.")
     return {"uninstall_action": record, "warnings": warnings}
+
+
+_REMOVE_PENDING_STATES = ("queued", "dispatched", "running")
+
+
+class _RemoveQueueLock:
+    """A short exclusive flock on ``.remove.lock`` in the jobs folder (1.18.71; moved there in a later rebuild because the state folder is root-owned and
+    the web process cannot create a file in it), so two concurrent ``POST /remove/``
+    cannot both pass the pending-remove check. Held only while the check and the job file are written, never across the dispatch."""
+
+    def __enter__(self):
+        import fcntl
+
+        try:
+            JOBS_ROOT.mkdir(parents=True, exist_ok=True)
+            self._handle = (JOBS_ROOT / ".remove.lock").open("a+")
+        except OSError:
+            raise ModuleManagerError("The uninstall could not be queued safely just now. Try again in a moment.") from None
+        try:
+            fcntl.flock(self._handle.fileno(), fcntl.LOCK_EX)
+        except OSError:
+            self._handle.close()
+            raise ModuleManagerError("The uninstall could not be queued safely just now. Try again in a moment.") from None
+        self._fcntl = fcntl
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            self._fcntl.flock(self._handle.fileno(), self._fcntl.LOCK_UN)
+        finally:
+            self._handle.close()
+        return False
+
+
+def _remove_already_pending(plugin_id: str) -> bool:
+    from . import module_manager_v2 as v2  # lazy: module_manager_v2 imports this module
+
+    return any(
+        job.get("action") == "remove" and job.get("plugin_id") == plugin_id and job.get("status") in _REMOVE_PENDING_STATES
+        for job in v2._iter_jobs()
+    )
+
+
+def _discard_unstarted_uninstall_job(record: dict | None) -> None:
+    """The remove job could not be dispatched, so its uninstall action never started: delete the unstarted server job and record
+    ``not_run`` (1.18.71). Never raises."""
+    if not isinstance(record, dict) or not record.get("server_job_id"):
+        return
+    try:
+        from . import server_maintenance
+
+        server_maintenance.discard_unstarted_job(record["server_job_id"])
+    except Exception:
+        logger.exception("The unstarted uninstall action job %s could not be discarded.", record.get("server_job_id"))
 
 
 def queue_remove(plugin_id: str, requested_by: str | None = None, confirm_without_hand_back=None, actor=None) -> dict:
@@ -727,9 +783,14 @@ def queue_remove(plugin_id: str, requested_by: str | None = None, confirm_withou
         "enable_modules": enable_modules,
         "hand_back_skipped": hand_back_skipped,
     }
-    # 1.18.70 (AD-90): the module's own uninstall action, if its manifest names one. No key adds nothing to the job.
-    payload.update(_start_uninstall_action(plugin_id, actor))
-    job = _new_job(payload)
+    # 1.18.71: one remove per module at a time. The check, the uninstall action's job file and the remove job file are written under one
+    # short lock, so a second POST /remove/ is refused before it creates anything.
+    with _RemoveQueueLock():
+        if _remove_already_pending(plugin_id):
+            raise ModuleManagerError(f"An uninstall of {plugin_id} is already queued or running. Wait for it to finish.")
+        # 1.18.70 (AD-90): the module's own uninstall action, if its manifest names one. No key adds nothing to the job.
+        payload.update(_start_uninstall_action(plugin_id, actor))
+        job = _new_job(payload)
     try:
         _dispatch(job["id"])
     except Exception as exc:
@@ -738,6 +799,11 @@ def queue_remove(plugin_id: str, requested_by: str | None = None, confirm_withou
         job["finished_at"] = _utcnow()
         job["error"] = str(exc)
         job["error_type"] = exc.__class__.__name__
+        record = job.get("uninstall_action") if isinstance(job.get("uninstall_action"), dict) else None
+        if record and record.get("server_job_id"):
+            _discard_unstarted_uninstall_job(record)
+            record["result"] = "not_run"
+            record["reason"] = "The uninstall did not start, so the action did not run."
         _atomic_json(JOBS_ROOT / f"{job['id']}.json", job)
         raise
     if enable_modules or hand_back_skipped:

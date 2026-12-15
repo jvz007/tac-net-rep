@@ -38,7 +38,7 @@ for needle in ("AD-90", "extensions only", "ONE of the module's own server_maint
                "one audit row", "action uninstall", "succeeded, failed, timeout or refused", "never a parameter or log text",
                "core.server_maintenance stays 1.3.0", "framework >=1.18.70", "older Core refuses an unknown manifest key",
                "POST /api/tfd/modules/<id>/remove/", "uninstall_action {action, server_job_id, refused_reason, result}", "warnings",
-               "Known limit", "A manifest without the key is unchanged", "docs/server-maintenance-capability.md"):
+               "Since 1.18.71", "never runs when the uninstall cannot go on", "not_run", "secret_inputs", "lifecycle lock", "A manifest without the key is unchanged", "docs/server-maintenance-capability.md"):
     must(needle in rule, f"the rule names {needle!r}")
 must(RULES[0] == rule, "the newest rule comes first")
 must(any("Manifest key added in 1.17.17: server_maintenance_actions" in r for r in RULES), "the earlier manifest-key rules are still there")
@@ -69,7 +69,7 @@ for needle in ("uninstall_action", "Manifest key added in 1.18.70", "/api/tfd/mo
 docs = (ROOT / "docs" / "server-maintenance-capability.md").read_text(encoding="utf-8")
 section = docs[docs.index("## Running an action when the module is uninstalled (since 1.18.70, AD-90)"):docs.index("### Protected actions")]
 for needle in ("uninstall_action", "one string", "no parameters", "waits_for_person", "core.privileged_operations", "120 seconds", "2 hours", "warnings",
-               "uninstall_action.result", "audit row", "framework >=1.18.70", "Known limit", "stays at 1.3.0"):
+               "uninstall_action.result", "audit row", "framework >=1.18.70", "1.18.71", "not_run", "secret_inputs", "lifecycle lock", "stays at 1.3.0"):
     must(needle in section, f"the docs name {needle!r}")
 data = PATH.read_bytes()
 must(data.count(b"\r\n") == data.count(b"\n"), "contracts.py keeps CRLF")

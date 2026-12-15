@@ -596,6 +596,8 @@ for writable_path in \
     "${HOTFIX_ROOT}/jobs"; do
     run_as_tactical test -w "${writable_path}" || fail "Tactical service user cannot write ${writable_path} after permission repair."
 done
+# 1.18.71: the remove queue lock lives in the jobs folder, which the Tactical user can write.
+run_as_tactical bash -c 'touch "$1/.remove.lock"' _ "${MODULE_STATE_ROOT}/jobs" || fail "Tactical service user cannot create the remove lock in ${MODULE_STATE_ROOT}/jobs."
 log "Verified Module Manager staging paths are writable by ${TACTICAL_USER}."
 REPOSITORY_CONFIG="${MODULE_STATE_ROOT}/repositories/repositories.json"
 if [[ ! -f "${REPOSITORY_CONFIG}" ]]; then
