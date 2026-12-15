@@ -14,6 +14,7 @@ import tarfile
 import tempfile
 import subprocess
 import sys
+import time
 import urllib.parse
 import zipfile
 from datetime import datetime, timezone
@@ -793,6 +794,11 @@ def claim_job(job_id):
     if job["action"] == "remove":
         # 1.17.15 (CQ43): the replaced modules an uninstall switches back on. plan_remove_hand_back re-checks them.
         immutable["enable_modules"] = list(job.get("enable_modules") or [])
+        # 1.18.70 (AD-90): the module's uninstall action. Only the action name and the id of its server-maintenance job are kept, and the
+        # id only if it is a UUID; run_job checks both against the root-owned installed manifest before it waits for the job.
+        request = uninstall_action_request(job.get("uninstall_action"))
+        if request is not None:
+            immutable["uninstall_action"] = request
     if job["action"] == "install":
         upload_id = str(job.get("upload_id") or "")
         if not JOB_RE.fullmatch(upload_id):
@@ -869,7 +875,139 @@ def _privileged_verify_package(config, job):
 def run_job_record(status, immutable):
     """The record run_job works on: what Core queued (requested_by, enable_modules, ...) with the root-side fields on top.
     1.17.15: it used to start from the running request alone, so the final write dropped what Core had queued."""
-    return {**status, **immutable, "status": status.get("status"), "stage": status.get("stage"), "created_at": status.get("created_at")}
+    record = {**status, **immutable, "status": status.get("status"), "stage": status.get("stage"), "created_at": status.get("created_at")}
+    if isinstance(status.get("uninstall_action"), dict) and isinstance(immutable.get("uninstall_action"), dict):
+        # 1.18.70: keep what Core recorded (refused_reason) beside the root-checked action and job id.
+        record["uninstall_action"] = {**status["uninstall_action"], **immutable["uninstall_action"]}
+    return record
+
+
+# 1.18.70 (AD-90): a module's ``uninstall_action`` is started by Core when the uninstall is queued. This job waits for that server-maintenance
+# job to finish before remove-extension.sh runs, because the remove drops the module's registered actions and executables. The wait is the
+# action's own manifest timeout plus a fixed slack for the global maintenance lock queue, with a hard cap. On a timeout the job is cancelled.
+# Whatever happens, the uninstall carries on: a failed read, a mismatch or an absent job is a warning in the job record, never a stop.
+SERVER_MAINTENANCE_JOBS_ROOT = Path("/var/lib/tec-tac/server-maintenance/jobs")
+UNINSTALL_ACTION_SLACK_SECONDS = 120
+UNINSTALL_ACTION_HARD_CAP_SECONDS = 2 * 60 * 60
+UNINSTALL_ACTION_CANCEL_GRACE_SECONDS = 30
+UNINSTALL_ACTION_POLL_SECONDS = 2
+UNINSTALL_ACTION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+SERVER_JOB_TERMINAL = frozenset({"succeeded", "failed", "cancelled", "dispatch_failed"})
+
+
+def uninstall_action_request(value):
+    """The root-private form of the job's ``uninstall_action``: {action, server_job_id}, the id only when it is a UUID. None when
+    the job names no (valid) action."""
+    if not isinstance(value, dict):
+        return None
+    action = value.get("action")
+    if not isinstance(action, str) or not UNINSTALL_ACTION_ID_RE.fullmatch(action):
+        return None
+    server_job_id = value.get("server_job_id")
+    if not isinstance(server_job_id, str) or not JOB_RE.fullmatch(server_job_id):
+        server_job_id = None
+    return {"action": action, "server_job_id": server_job_id}
+
+
+def installed_uninstall_action(repo_root, module_id):
+    """(action id, timeout seconds) of the installed module's ``uninstall_action``, read from the root-owned manifest only, or
+    ("", 0) when the manifest is unreadable, not root-owned or has no such key."""
+    if not PLUGIN_RE.fullmatch(str(module_id)):
+        return "", 0
+    folder = Path(repo_root) / "extensions" / module_id
+    try:
+        info = os.lstat(folder)
+    except OSError:
+        return "", 0
+    if not stat.S_ISDIR(info.st_mode) or not _trusted_stat(info):
+        return "", 0
+    payload = _read_manifest_file(folder / "tec_tac.json")
+    if payload is None or str(payload.get("id") or "").strip() != module_id:
+        return "", 0
+    action = payload.get("uninstall_action")
+    if not isinstance(action, str) or not action:
+        return "", 0
+    timeout = 3600
+    entries = payload.get("server_maintenance_actions")
+    for entry in entries if isinstance(entries, list) else []:
+        if isinstance(entry, dict) and entry.get("id") == action:
+            value = entry.get("timeout_seconds", 3600)
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                timeout = value
+            break
+    return action, timeout
+
+
+def _uninstall_job_state(job_id):
+    """(status, failure message, action) of the server-maintenance job, or raises SystemExit when the file is missing or unsafe."""
+    job = _read_json_nofollow(SERVER_MAINTENANCE_JOBS_ROOT / f"{job_id}.json", max_bytes=2 * 1024 * 1024, label="server-maintenance job")
+    failure = job.get("failure") if isinstance(job.get("failure"), dict) else {}
+    return str(job.get("status") or ""), str(failure.get("message") or "")[:200], str(job.get("action") or "")
+
+
+def _cancel_uninstall_job(job_id, log):
+    """Ask the root server-maintenance helper to cancel the job. Never raises."""
+    helper = SERVER_MAINTENANCE_HELPER
+    try:
+        info = helper.stat()
+        if info.st_uid != 0 or info.st_mode & 0o022:
+            log.write(f"[TEC-TAC-UNINSTALL-ACTION] refusing to run a non-root-owned or writable server-maintenance helper: {helper}\n")
+            return
+        subprocess.run([str(helper), "--cancel", job_id], stdout=log, stderr=subprocess.STDOUT, text=True, env=privileged_env(), check=False, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.write(f"[TEC-TAC-UNINSTALL-ACTION] could not cancel job {job_id}: {exc}\n")
+
+
+def wait_for_uninstall_action(repo_root, module_id, request, log, *, sleep=time.sleep, clock=time.monotonic):
+    """Wait for the module's uninstall action before the files are removed (1.18.70). ``request`` is the root-private
+    {action, server_job_id}. Returns {"result", "reason"} (result: succeeded, failed, timeout or not_found), or None when there is
+    nothing to wait for (no request, or Core could not start the action; Core already recorded why). Never raises."""
+    if not isinstance(request, dict) or not request.get("action") or not request.get("server_job_id"):
+        return None
+    action, job_id = str(request["action"]), str(request["server_job_id"])
+    try:
+        manifest_action, timeout = installed_uninstall_action(repo_root, module_id)
+        if not manifest_action or manifest_action != action:
+            outcome = {"result": "not_found", "reason": "The installed manifest does not name this uninstall action, so it was not waited for."}
+        else:
+            deadline_seconds = min(timeout + UNINSTALL_ACTION_SLACK_SECONDS, UNINSTALL_ACTION_HARD_CAP_SECONDS)
+            log.write(f"[TEC-TAC-UNINSTALL-ACTION] waiting for {action} (job {job_id}) for up to {deadline_seconds} seconds\n")
+            log.flush()
+            outcome = None
+            started = clock()
+            while outcome is None:
+                try:
+                    status, message, job_action = _uninstall_job_state(job_id)
+                except SystemExit as exc:
+                    outcome = {"result": "not_found", "reason": f"The uninstall action job could not be read ({exc})."}
+                    break
+                if job_action != action:
+                    outcome = {"result": "not_found", "reason": "The server-maintenance job is not for this uninstall action."}
+                elif status in SERVER_JOB_TERMINAL:
+                    if status == "succeeded":
+                        outcome = {"result": "succeeded", "reason": ""}
+                    else:
+                        outcome = {"result": "failed", "reason": f"The action ended as {status}." + (f" {message}" if message else "")}
+                elif clock() - started >= deadline_seconds:
+                    log.write(f"[TEC-TAC-UNINSTALL-ACTION] {action} did not finish in {deadline_seconds} seconds; cancelling it\n")
+                    log.flush()
+                    _cancel_uninstall_job(job_id, log)
+                    grace_end = clock() + UNINSTALL_ACTION_CANCEL_GRACE_SECONDS
+                    while clock() < grace_end:
+                        try:
+                            if _uninstall_job_state(job_id)[0] in SERVER_JOB_TERMINAL:
+                                break
+                        except SystemExit:
+                            break
+                        sleep(UNINSTALL_ACTION_POLL_SECONDS)
+                    outcome = {"result": "timeout", "reason": f"The action did not finish within {deadline_seconds} seconds and was cancelled."}
+                else:
+                    sleep(UNINSTALL_ACTION_POLL_SECONDS)
+    except Exception as exc:  # noqa: BLE001 - the uninstall always carries on
+        outcome = {"result": "not_found", "reason": f"Waiting for the uninstall action failed ({exc.__class__.__name__})."}
+    log.write(f"[TEC-TAC-UNINSTALL-ACTION] {action}: {outcome['result']}" + (f" - {outcome['reason']}" if outcome["reason"] else "") + "\n")
+    log.flush()
+    return outcome
 
 
 def run_job(job_id):
@@ -951,6 +1089,12 @@ def run_job(job_id):
                 trust = job.get("publisher_trust") if isinstance(job.get("publisher_trust"), dict) else {}
                 log.write(f"[TEC-TAC-MODULE] publisher_trust state={trust.get('state','unknown')} publisher={trust.get('publisher_id','')} key={trust.get('key_id','')} sha256={job.get('package_sha256','')}\n")
                 log.flush()
+                if job["action"] == "remove":
+                    # 1.18.70 (AD-90): the uninstall action finishes first; the remove below drops its executable and registration.
+                    waited = wait_for_uninstall_action(repo_root, job["plugin_id"], immutable.get("uninstall_action"), log)
+                    if waited is not None:
+                        job["uninstall_action"] = {**(job.get("uninstall_action") or {}), **waited}
+                        atomic_json(path, job)
                 result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, text=True, env=privileged_env())
                 rc = result.returncode
                 if rc == 0 and job["action"] == "install" and declared_category is not None:

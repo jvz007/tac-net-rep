@@ -354,6 +354,9 @@ ACTION_DISABLED = "custom:module-replacement-disabled"
 ACTION_ENABLED = "custom:module-replacement-enabled"
 ACTION_CONFLICT_RESOLVED = "custom:module-replacement-conflict-resolved"
 ACTION_SWITCH_FAILED = "custom:module-replacement-switch-failed"
+# 1.18.70 (AD-90): the standard ``uninstall`` action, one row per uninstall that ran the module's uninstall action.
+ACTION_UNINSTALL = "uninstall"
+UNINSTALL_REASON_MAX = 300
 
 # The outcome sweep looks back this far and at this many job files per scheduler tick (1.17.12).
 AUDIT_WINDOW_DAYS = 7
@@ -494,7 +497,39 @@ def _outcome_rows(job: Mapping[str, Any], replaces_of) -> list[dict]:
                      "message": f"The switch for module {subject} did not finish (stage {stage or 'unknown'}, planned: {_join_ids(planned)}). {outcome} Error: {error}",
                      "metadata": {**base, "stage": stage, "error": error, "planned": planned, "rolled_back": rolled_back,
                                   "replacement": subject, "replaced": ""}})
+    rows.extend(_uninstall_action_rows(job, subject, base))
     return rows
+
+
+def _uninstall_action_rows(job: Mapping[str, Any], subject: str, base: dict) -> list[dict]:
+    """The one ``uninstall`` row a finished remove job owes when the module had an uninstall action (1.18.70, AD-90); none otherwise.
+
+    The result comes from the job record: ``uninstall_action.result`` (written by the root helper: succeeded, failed, timeout or
+    not_found, which reads as failed), ``refused`` when Core could not start the action, and failed when the remove job ended
+    before it waited. The row carries the action name, the result and a plain reason; never a parameter or log text."""
+    record = job.get("uninstall_action")
+    if job.get("action") != "remove" or job.get("status") not in ("succeeded", "failed") or not isinstance(record, Mapping):
+        return []
+    name = _plain(record.get("action"), 128)
+    if not name:
+        return []
+    refused = _plain(record.get("refused_reason"), UNINSTALL_REASON_MAX)
+    result = _plain(record.get("result"), 20)
+    reason = _plain(record.get("reason"), UNINSTALL_REASON_MAX)
+    if refused:
+        result, reason = "refused", refused
+    elif result == "not_found":
+        result = "failed"
+    elif result not in ("succeeded", "failed", "timeout"):
+        result, reason = "failed", "The uninstall ended before the action was waited for."
+    if result == "succeeded":
+        message = f"Uninstall action {name} of module {subject} succeeded."
+    else:
+        message = f"Uninstall action {name} of module {subject} {'was refused' if result == 'refused' else 'failed' if result == 'failed' else 'timed out'}." + (f" {reason}" if reason else "")
+    metadata = {**base, "uninstall_action": name, "result": result}
+    if reason and result != "succeeded":
+        metadata["reason"] = reason
+    return [{"action": ACTION_UNINSTALL, "object_id": subject, "message": message, "metadata": metadata}]
 
 
 def _write_outcome_row(row: dict) -> bool:

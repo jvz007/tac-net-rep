@@ -178,6 +178,37 @@ Disabling a module does not unregister its actions. `start()` refuses a permissi
 
 A module that declares no `server_maintenance_actions` is not affected: the job helper only asks the root helper to drop that module's earlier actions, and does nothing when the root helper is not installed.
 
+## Running an action when the module is uninstalled (since 1.18.70, AD-90)
+
+A module can name one of its own actions that Core runs once when the module is uninstalled. This is how a module takes its own server-side change back out (for example a package or a guard) without a manual step.
+
+```json
+{
+  "requires": {"framework": ">=1.18.70"},
+  "publisher_permissions": ["server_maintenance.register"],
+  "server_maintenance_actions": [{"id": "vendor.cleanup", "...": "..."}],
+  "uninstall_action": "vendor.cleanup"
+}
+```
+
+Rules, checked when the manifest is read and refused at install otherwise:
+
+- Extensions only. The value is **one string** `<module_id>.<action>`, not a list.
+- It names an action in the same manifest's `server_maintenance_actions`. The module also declares `publisher_permissions` `server_maintenance.register`.
+- The action runs with **no parameters**, so it may not have a required parameter without a `default`. A parameter with a default is fine. It may not set `waits_for_person`: an uninstall cannot wait for a person.
+- An older Core refuses an unknown manifest key, so require `framework >=1.18.70`.
+
+What happens at uninstall:
+
+1. When the uninstall is queued, Core starts the action once, with no parameters, for the person who uninstalls. That person needs the module-manager permission (`core.privileged_operations`), the same one the remove route needs. The action's own permission is not asked for, and the module need not be enabled. Core still checks that the action is the one the installed manifest names and that the module owns it.
+2. The root remove job waits for the action's job to finish before it removes any file, for the action's `timeout_seconds` plus 120 seconds for the maintenance lock queue (at most 2 hours). On a timeout it cancels the job and carries on.
+3. The uninstall always carries on. A refusal, a failure, a timeout or a missing job only adds a plain sentence to `warnings` on the remove job and in the 202 response. The result (`succeeded`, `failed`, `timeout` or `not_found`) is written to `uninstall_action.result`.
+4. Core writes one audit row per such uninstall: action `uninstall`, object type `module`, metadata `job_id`, `uninstall_action` and `result` (`succeeded`, `failed`, `timeout` or `refused`), plus a plain reason when it did not succeed. Never a parameter or log text.
+
+Changed HTTP (additive): the 202 body of `POST /api/tfd/modules/<id>/remove/` and the job record gain `uninstall_action` (`action`, `server_job_id`, `refused_reason`, `result`) and `warnings`. Both are absent for a module without the key. The `core.server_maintenance` capability stays at 1.3.0: the start is a Core-internal function, not an operation of the provider.
+
+Known limit: the action starts when the uninstall is queued. If the remove job then cannot be dispatched, the action has already run and the module stays installed; the administrator sees the dispatch error.
+
 ### Protected actions
 
 An action marked `protected: true` is never registered automatically. An administrator keeps the manual opt-in (`--with-protected` in the Tactical Updater's own script) for these. An administrator's hand registration of a protected action stays in place on upgrade. An action that an earlier version registered from the manifest and a later version marks protected is dropped. This is assumption (a) of CQ54 in `reviews/questions/core.md`.

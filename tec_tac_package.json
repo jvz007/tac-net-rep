@@ -1,7 +1,7 @@
 {
   "id": "tec-tac",
   "type": "tec-tac-framework",
-  "version": "1.18.69",
+  "version": "1.18.70",
   "requires": {
     "modules": {
       "endpoint-agent-management": ">=0.1.9"

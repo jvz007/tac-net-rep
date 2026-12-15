@@ -38,6 +38,8 @@ SUPPORTED_KEYS = frozenset({
     "routes", "description",
     # 1.17.17: ``server_maintenance_actions`` lets a signed module register its own Core server-maintenance actions on install.
     "server_maintenance_actions",
+    # 1.18.70 (AD-90): ``uninstall_action`` names one of the module's own server-maintenance actions that Core runs once when the module is uninstalled.
+    "uninstall_action",
     # 1.17.61: ``system_actions`` lists the ids of the system actions (core.system_actions) the module registers, so the signed manifest shows
     # an administrator that the module can run unattended Tactical work. Extensions only, at most 20.
     "system_actions",
@@ -141,6 +143,8 @@ class PluginSpec:
     # 1.17.17: the validated ``server_maintenance_actions`` entries (plain dicts, see ``_server_maintenance_actions``). Left out of
     # equality and hashing so a spec stays comparable and hashable.
     server_maintenance_actions: tuple = field(default=(), compare=False, repr=False)
+    # 1.18.70 (AD-90): the validated ``uninstall_action`` id (empty when the key is absent). Left out of equality like the field above.
+    uninstall_action: str = field(default="", compare=False, repr=False)
     # 1.17.61: the validated ``system_actions`` ids (empty when the key is absent). Left out of equality like the field above.
     system_actions: tuple = field(default=(), compare=False, repr=False)
     # 1.17.80: the validated ``scheduler_person_actions`` ids (empty when the key is absent). Left out of equality like the field above.
@@ -443,6 +447,38 @@ def _server_maintenance_actions(payload: dict, plugin_type: str, plugin_id: str,
             "secret_inputs": secret_inputs,
         })
     return tuple(entries)
+
+
+def _uninstall_action(payload: dict, plugin_type: str, plugin_id: str, server_actions: tuple, publisher_permissions) -> str:
+    """Parse the optional ``uninstall_action`` key (1.18.70, AD-90): one of the module's own ``server_maintenance_actions`` that Core
+    runs once, with no parameters, when the module is uninstalled. Extensions only. The value is one string ``<module_id>.<action>``
+    (not a list), it must name an action the same manifest declares, the module must also declare publisher_permissions
+    ``server_maintenance.register``, and the action must need nothing from a person: no required parameter without a default and no
+    ``waits_for_person``. Returns the action id, or ``""`` when the key is absent."""
+    if "uninstall_action" not in payload:
+        return ""
+    if plugin_type != "extension":
+        raise RegistryError(f"Reportset {plugin_id!r} may not declare uninstall_action; it belongs to the extension.")
+    value = payload["uninstall_action"]
+    if not isinstance(value, str) or not value.strip():
+        raise RegistryError("Manifest key 'uninstall_action' must be one action id as a string, not a list or another type.")
+    value = value.strip()
+    if not value.startswith(plugin_id + ".") or value == plugin_id + ".":
+        raise RegistryError(f"Manifest uninstall_action {value!r} must name an action of this module (it begins with {plugin_id + '.'!r}).")
+    if SERVER_MAINTENANCE_REGISTER_PERMISSION not in publisher_permissions:
+        raise RegistryError(
+            f"Module {plugin_id!r} declares uninstall_action and must also declare publisher_permissions "
+            f"{SERVER_MAINTENANCE_REGISTER_PERMISSION!r}: the publisher that signs it must hold that permission (AD-10)."
+        )
+    entry = next((item for item in server_actions if item.get("id") == value), None)
+    if entry is None:
+        raise RegistryError(f"Manifest uninstall_action {value!r} is not one of the module's own server_maintenance_actions.")
+    if entry.get("waits_for_person"):
+        raise RegistryError(f"Uninstall action {value!r} may not set waits_for_person: an uninstall cannot wait for a person.")
+    for name, spec in (entry.get("parameters") or {}).items():
+        if isinstance(spec, dict) and spec.get("required") and "default" not in spec:
+            raise RegistryError(f"Uninstall action {value!r} runs with no parameters, so parameter {name!r} needs a default or may not be required.")
+    return value
 
 
 def _sandbox_relative_file(value, label: str, plugin_dir: Path, *, prefix: str = "", min_parts: int = 1) -> str:
@@ -984,11 +1020,12 @@ def _load_manifest(plugin_type: str, plugin_dir: Path) -> PluginSpec | None:
     route_prefix, route_urlconf = _route_keys(payload, plugin_type, plugin_id, django_apps)
     description = _description(payload, plugin_id)
     server_maintenance_actions = _server_maintenance_actions(payload, plugin_type, plugin_id, plugin_dir, permission_groups, publisher_permissions)
+    uninstall_action = _uninstall_action(payload, plugin_type, plugin_id, server_maintenance_actions, publisher_permissions)
     system_actions = _system_actions(payload, plugin_type, plugin_id)
     scheduler_person_actions = _scheduler_person_actions(payload, plugin_type, plugin_id)
     sandbox_runners = _sandbox_runners(payload, plugin_type, plugin_id, plugin_dir, publisher_permissions)
     _deps, _opt = _dependency_pairs_checked(payload, "dependencies"), _dependency_pairs_checked(payload, "optional_dependencies")
-    return PluginSpec(plugin_id=plugin_id, plugin_type=plugin_type, root=plugin_root, version=version, python_paths=tuple(python_paths), django_apps=django_apps, permission_groups=permission_groups, publisher_permissions=publisher_permissions, name=name, category=category, audit_events=audit_events, replaces=replaces, capabilities=capabilities, capabilities_declared=capabilities_declared, route_prefix=route_prefix, route_urlconf=route_urlconf, description=description, server_maintenance_actions=server_maintenance_actions, system_actions=system_actions, scheduler_person_actions=scheduler_person_actions, sandbox_runners=sandbox_runners, dependencies=_deps[0], optional_dependencies=_opt[0], dependencies_incomplete=_deps[1] or _opt[1])
+    return PluginSpec(plugin_id=plugin_id, plugin_type=plugin_type, root=plugin_root, version=version, python_paths=tuple(python_paths), django_apps=django_apps, permission_groups=permission_groups, publisher_permissions=publisher_permissions, name=name, category=category, audit_events=audit_events, replaces=replaces, capabilities=capabilities, capabilities_declared=capabilities_declared, route_prefix=route_prefix, route_urlconf=route_urlconf, description=description, server_maintenance_actions=server_maintenance_actions, uninstall_action=uninstall_action, system_actions=system_actions, scheduler_person_actions=scheduler_person_actions, sandbox_runners=sandbox_runners, dependencies=_deps[0], optional_dependencies=_opt[0], dependencies_incomplete=_deps[1] or _opt[1])
 
 def _discover_root(plugin_type: str, root: Path) -> list[PluginSpec]:
     if not root.exists():

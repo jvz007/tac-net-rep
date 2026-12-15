@@ -678,6 +678,32 @@ def _remove_hand_back(plugin_id: str, confirm_without_hand_back=None) -> tuple[l
     return list(can), sorted(row["module"] for row in cannot)
 
 
+def _start_uninstall_action(plugin_id: str, actor) -> dict:
+    """Start the module's ``uninstall_action`` once (1.18.70, AD-90) and return the job fields that record it: ``uninstall_action``
+    {action, server_job_id, refused_reason} and ``warnings``. A module with no such key returns ``{}``. A refusal, a validation
+    error or a failed dispatch never stops the uninstall: it becomes a plain warning and the remove job is still queued."""
+    spec = next((p for p in get_plugins() if p.plugin_type == "extension" and p.plugin_id == plugin_id), None)
+    action_id = str(getattr(spec, "uninstall_action", "") or "")
+    if not action_id:
+        return {}
+    from . import server_maintenance
+
+    record = {"action": action_id, "server_job_id": None, "refused_reason": None}
+    warnings = []
+    try:
+        started = server_maintenance.start_uninstall_action(plugin_id=plugin_id, action_id=action_id, actor=actor)
+        job_id = str(started.get("id") or "") if isinstance(started, dict) else ""
+        record["server_job_id"] = job_id or None
+    except server_maintenance.ServerMaintenanceError as exc:
+        record["refused_reason"] = (str(exc).strip() or exc.__class__.__name__)[:300]
+    except Exception:
+        logger.exception("Uninstall action %s of module %s could not be started.", action_id, plugin_id)
+        record["refused_reason"] = "An unexpected error stopped it; the Core log has the detail."
+    if record["refused_reason"]:
+        warnings.append(f"The uninstall action {action_id} did not run: {record['refused_reason']} The module is still being uninstalled.")
+    return {"uninstall_action": record, "warnings": warnings}
+
+
 def queue_remove(plugin_id: str, requested_by: str | None = None, confirm_without_hand_back=None, actor=None) -> dict:
     if not plugin_id or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for ch in plugin_id):
         raise ModuleManagerError("Invalid module id.")
@@ -692,7 +718,7 @@ def queue_remove(plugin_id: str, requested_by: str | None = None, confirm_withou
 
     v2.enforce_core_lock({row["id"]: row for row in v2.installed_catalog_v2()}, [plugin_id], "remove", actor)
     enable_modules, hand_back_skipped = _remove_hand_back(plugin_id, confirm_without_hand_back)
-    job = _new_job({
+    payload = {
         "action": "remove",
         "plugin_id": plugin_id,
         "purge_data": False,
@@ -700,7 +726,10 @@ def queue_remove(plugin_id: str, requested_by: str | None = None, confirm_withou
         # 1.17.15 (CQ43): the replaced modules this uninstall switches back on, and the ones a confirmed uninstall leaves off.
         "enable_modules": enable_modules,
         "hand_back_skipped": hand_back_skipped,
-    })
+    }
+    # 1.18.70 (AD-90): the module's own uninstall action, if its manifest names one. No key adds nothing to the job.
+    payload.update(_start_uninstall_action(plugin_id, actor))
+    job = _new_job(payload)
     try:
         _dispatch(job["id"])
     except Exception as exc:
@@ -726,6 +755,8 @@ def public_job(job: dict, *, tail_lines: int = 200) -> dict:
         "disabled_modules", "enabled_modules", "reconciled_modules",
         # 1.17.14 (CQ34): the replaced modules a confirmed disable left off because they could not be enabled.
         "hand_back_skipped",
+        # 1.18.70 (AD-90): the module's uninstall action and the plain warnings of a remove job (additive).
+        "uninstall_action", "warnings",
     }
     result = {key: value for key, value in job.items() if key in allowed}
     # 1.17.96: the last 200 lines (was 40), read from the end of the file only. The history list asks for 40 per row (see _load_job_history_rows).

@@ -1,4 +1,4 @@
-# Tec-Tac Framework 1.18.69
+# Tec-Tac Framework 1.18.69-1
 
 Date: 8 December 2026. Unified Agents can read the address agents register at and ask Tactical for an install token. Its own public installer address is not in this release (see Fixed after review). Core only. `main` stays held.
 

@@ -572,11 +572,16 @@ class ServerMaintenanceProvider:
         writes a best-effort Core audit row (never the parameters) and creates no job. A permissioned action whose
         ``owner_module`` is not enabled is refused (``action_disabled``). An action with no permission, and a caller that passes
         no user, behave as in 1.0.0."""
+        return self._start(action=action, parameters=parameters, context=context, user=user, check_permission=True)
+
+    def _start(self, *, action: str, parameters: dict | None, context: dict, user, check_permission: bool) -> dict:
+        """The code behind ``start``. ``check_permission`` False (1.18.70, only ``start_uninstall_action``) skips the action's own
+        permission and the owner-enabled check; every other step is the same."""
         action_def = _read_action(action)
         permission = _action_permission(action_def)
         owner_module = _action_owner(action_def)
         operation_context = None
-        if permission:
+        if permission and check_permission:
             operation_context = _validate_context(context)
             _require_action_permission(user=user, action_id=str(action_def["id"]), permission=permission, owner_module=owner_module, operation="start", context=operation_context)
             if owner_module:
@@ -823,6 +828,32 @@ class ServerMaintenanceProvider:
 
 
 _PROVIDER = ServerMaintenanceProvider()
+
+
+def start_uninstall_action(*, plugin_id: str, action_id: str, actor) -> dict:
+    """Start a module's ``uninstall_action`` once, with no parameters, for the person who uninstalls it (1.18.70, AD-90).
+
+    Core-internal: it is not an operation of the public provider, so the ``core.server_maintenance`` contract does not change. It
+    shares ``start``'s code but does not ask for the action's own permission, so it re-checks what stands in its place: the actor
+    holds the module-manager permission (the gate of the remove route), the action is the one in the module's installed manifest
+    (``uninstall_action``) and the registered action is owned by that module. It does not require the module to be enabled: the
+    action is the module's own signed one and a disabled module's guard must still come off. Raises ``ServerMaintenanceError`` (or a
+    subclass) when it refuses or cannot start; the caller turns that into a warning and still queues the uninstall."""
+    from . import rbac
+    from .registry import get_plugins
+
+    if actor is None or not rbac.can_manage_privileged_operations(actor):
+        raise ServerMaintenancePermissionDenied("The module-manager permission is needed to run an uninstall action.", permission=rbac.CORE_PRIVILEGED_PERMISSION)
+    spec = next((item for item in get_plugins() if item.plugin_type == "extension" and item.plugin_id == plugin_id), None)
+    declared = str(getattr(spec, "uninstall_action", "") or "")
+    if not declared or declared != str(action_id):
+        raise ServerMaintenanceValidationError(f"Module {plugin_id!r} does not declare {action_id!r} as its uninstall action.", classification="validation_failed")
+    action_def = _read_action(declared)
+    if _action_owner(action_def) != plugin_id:
+        raise ServerMaintenanceValidationError(f"Action {declared!r} is not registered by module {plugin_id!r}.", classification="validation_failed")
+    name = str(getattr(actor, "username", "") or "").strip() or "system"
+    context = {"source_module": "core", "source_action": "module.uninstall", "requested_by": name}
+    return ServerMaintenanceProvider()._start(action=declared, parameters=None, context=context, user=actor, check_permission=False)
 
 
 def register_core_server_maintenance_capability():
