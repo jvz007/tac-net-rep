@@ -110,7 +110,7 @@ LOG.clear()
 sweep(remove_job("j-nr", result="not_run", reason="x", status="failed", error="hand-back check failed"))
 must(uninstall_rows()[0]["metadata"]["result"] == "failed" and uninstall_rows()[0]["metadata"]["reason"] == mr._UNINSTALL_FIXED_REASONS["not_run"], LOG)
 LOG.clear()
-dispatch_failed = remove_job("j-df", status="dispatch_failed", error="sudo failed")
+dispatch_failed = remove_job("j-df", status="dispatch_failed", error="sudo failed", result="not_run")  # 1.18.72: the 1.18.71 shape (queue_remove sets not_run)
 must(sweep(dispatch_failed) == 1 and sweep(dispatch_failed) == 0, "one row, never a second")
 (row,) = LOG
 must(row["metadata"]["result"] == "failed" and row["metadata"]["reason"] == "The uninstall did not start, so the action did not run.", row)

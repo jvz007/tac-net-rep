@@ -132,6 +132,7 @@ python3 "${ROOT}/tests/uninstall-action-helper-1.18.70.py"
 python3 "${ROOT}/tests/uninstall-action-audit-1.18.70.py"
 python3 "${ROOT}/tests/uninstall-action-contract-1.18.70.py"
 python3 "${ROOT}/tests/uninstall-action-hardening-1.18.71.py"
-python3 "${ROOT}/tests/version-1.18.71.py"
+python3 "${ROOT}/tests/uninstall-action-held-1.18.72.py"
+python3 "${ROOT}/tests/version-1.18.72.py"
 
 echo "[TEST] PASS release integrity ${VERSION}"

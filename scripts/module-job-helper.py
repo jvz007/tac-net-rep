@@ -887,7 +887,8 @@ def run_job_record(status, immutable):
 # the installed manifest still names the action. Then it waits for the job to finish before remove-extension.sh runs, because the remove
 # drops the module's registered actions and executables. The wait is the action's own manifest timeout plus a fixed slack for the global
 # maintenance lock queue, with a hard cap. On a timeout the job is cancelled. When the action cannot run (lock held, hand-back refused,
-# module gone, dispatch failed) the never-started server job is deleted and the result is not_run. Whatever happens, the uninstall carries
+# module gone, dispatch failed) the never-started server job is deleted and the result is not_run.
+# 1.18.72: not_run only when the job was really deleted; a claimed or undeletable job may have started, so the uninstall waits for it. Whatever happens, the uninstall carries
 # on: a failed read, a mismatch or an absent job is a warning in the job record, never a stop.
 DEFAULT_SERVER_MAINTENANCE_ROOT = Path("/var/lib/tec-tac/server-maintenance")
 SERVER_MAINTENANCE_ROOT_KEY = "TEC_TAC_SERVER_MAINTENANCE_ROOT"
@@ -1047,14 +1048,27 @@ def abandon_uninstall_action(job, request, reason, log=None):
         record_uninstall_outcome(job, request["action"], {"result": "not_run", "reason": reason})
 
 
+def _uninstall_job_claimed(job_id):
+    """True when the maintenance helper has a claimed (root-private) copy of the job, or when that cannot be told (fail safe: wait)."""
+    try:
+        return os.path.lexists(maintenance_root() / "running" / job_id)
+    except (OSError, SystemExit):
+        return True
+
+
 def dispatch_uninstall_job(repo_root, module_id, request, log):
     """Start the module's uninstall action, now that the lifecycle lock is held and the remove checks have passed (1.18.71). The installed
     manifest is read again: only when it still names this action is the server-maintenance job dispatched, once, with the trusted root
-    helper (``--dispatch <id>``, the pattern of ``_cancel_uninstall_job``). Returns None when the job was dispatched, else
-    {"result": "not_run", "reason"} after deleting the unstarted job. Never raises."""
+    helper (``--dispatch <id>``, the pattern of ``_cancel_uninstall_job``).
+
+    1.18.72: the public job is read first and must still be ``queued`` for this action. A job that is already claimed, running or finished
+    is never dispatched again. Returns None when the job was dispatched, OR when it may already have started (a claimed copy exists, the job
+    is no longer queued, or the file could not be deleted): the caller then waits for it. Returns {"result": "not_run", "reason"} only for a
+    job that was really deleted unstarted (or that has no claimed copy and cannot be read). Never raises."""
     if not isinstance(request, dict) or not request.get("action") or not request.get("server_job_id"):
         return None
     action, job_id = str(request["action"]), str(request["server_job_id"])
+    unreadable = False
     try:
         manifest_action, _timeout = installed_uninstall_action(repo_root, module_id)
         if not manifest_action or manifest_action != action:
@@ -1065,13 +1079,39 @@ def dispatch_uninstall_job(repo_root, module_id, request, log):
             if info.st_uid != 0 or info.st_mode & 0o022:
                 reason = "The server-maintenance helper is not trusted, so the action did not run."
             else:
-                result = subprocess.run([str(helper), "--dispatch", job_id], stdout=log, stderr=subprocess.STDOUT, text=True, env=privileged_env(), check=False, timeout=60)
-                if result.returncode == 0:
+                if _uninstall_job_claimed(job_id):  # the maintenance helper already holds it (or that cannot be told): never dispatch it again
+                    log.write(f"[TEC-TAC-UNINSTALL-ACTION] {action}: the job is already claimed, so it is not started again. Core waits for it.\n")
+                    log.flush()
                     return None
-                reason = "The action could not be started, so it did not run."
+                try:
+                    job_status, _classification, job_action = _uninstall_job_state(job_id)
+                except SystemExit:
+                    job_status = None
+                if job_status is None:
+                    unreadable = True
+                    reason = "The uninstall action job could not be read, so the action did not run."
+                elif job_status != "queued":
+                    log.write(f"[TEC-TAC-UNINSTALL-ACTION] {action}: the job is already {job_status or 'started'}, so it is not started again. Core waits for it.\n")
+                    log.flush()
+                    return None
+                elif job_action != action:
+                    reason = "The uninstall action job does not name this action, so the action did not run."
+                else:
+                    result = subprocess.run([str(helper), "--dispatch", job_id], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, text=True, env=privileged_env(), check=False, timeout=60)
+                    if result.returncode == 0:
+                        return None
+                    reason = "The action could not be started, so it did not run."
     except (OSError, ValueError, TypeError, subprocess.SubprocessError, SystemExit) as exc:  # the uninstall always carries on
         reason = f"The action could not be started ({exc.__class__.__name__}), so it did not run."
-    discard_unstarted_uninstall_job(job_id, log)
+    if unreadable:
+        never_started = not _uninstall_job_claimed(job_id)
+    else:
+        never_started = discard_unstarted_uninstall_job(job_id, log)
+    if not never_started:
+        # 1.18.72: a claimed or undeletable job may have started. not_run is only for a job that was deleted: wait for it instead.
+        log.write(f"[TEC-TAC-UNINSTALL-ACTION] {action}: the job may have started, so Core waits for it before the module is removed\n")
+        log.flush()
+        return None
     log.write(f"[TEC-TAC-UNINSTALL-ACTION] {action}: not_run - {reason}\n")
     log.flush()
     return {"result": "not_run", "reason": reason}
@@ -1085,7 +1125,7 @@ def _cancel_uninstall_job(job_id, log):
         if info.st_uid != 0 or info.st_mode & 0o022:
             log.write(f"[TEC-TAC-UNINSTALL-ACTION] refusing to run a non-root-owned or writable server-maintenance helper: {helper}\n")
             return
-        subprocess.run([str(helper), "--cancel", job_id], stdout=log, stderr=subprocess.STDOUT, text=True, env=privileged_env(), check=False, timeout=60)
+        subprocess.run([str(helper), "--cancel", job_id], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, text=True, env=privileged_env(), check=False, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
         log.write(f"[TEC-TAC-UNINSTALL-ACTION] could not cancel job {job_id}: {exc}\n")
 

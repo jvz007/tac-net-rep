@@ -367,6 +367,9 @@ _UNINSTALL_FIXED_REASONS = {
     "not_run": "The uninstall could not go on, so the action did not run.",
 }
 UNINSTALL_DISPATCH_FAILED_REASON = "The uninstall did not start, so the action did not run."
+# 1.18.72: a dispatch_failed remove job from 1.18.70 started its action at queue time, so it may have run. Only a 1.18.71 job (the record says
+# result not_run) is known not to have run.
+UNINSTALL_DISPATCH_FAILED_UNKNOWN_REASON = "The uninstall did not start. Whether the action ran was not recorded."
 
 # The outcome sweep looks back this far and at this many job files per scheduler tick (1.17.12).
 AUDIT_WINDOW_DAYS = 7
@@ -530,7 +533,8 @@ def _uninstall_action_rows(job: Mapping[str, Any], subject: str, base: dict) -> 
     if refused:
         result, reason = "refused", refused
     elif status == "dispatch_failed":
-        result, reason = "failed", UNINSTALL_DISPATCH_FAILED_REASON
+        result = "failed"
+        reason = UNINSTALL_DISPATCH_FAILED_REASON if _plain(record.get("result"), 20) == "not_run" else UNINSTALL_DISPATCH_FAILED_UNKNOWN_REASON
     elif result in _UNINSTALL_FIXED_REASONS:
         reason = _UNINSTALL_FIXED_REASONS[result]
         classification = record.get("classification")

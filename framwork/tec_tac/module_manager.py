@@ -707,6 +707,10 @@ def _start_uninstall_action(plugin_id: str, actor) -> dict:
 
 
 _REMOVE_PENDING_STATES = ("queued", "dispatched", "running")
+# 1.18.72: a remove job still pending after this long is treated as abandoned (a crashed or lost root job), so it cannot block every later uninstall of
+# the module. It is the root helper's 2 h hard cap on the uninstall action wait, plus its 120 s slack, 30 s cancel grace and 60 s dispatch timeout
+# (scripts/module-job-helper.py), rounded up. A test pins it to be at least that sum.
+REMOVE_JOB_STALE_SECONDS = 2 * 60 * 60 + 600
 
 
 class _RemoveQueueLock:
@@ -760,6 +764,56 @@ def _discard_unstarted_uninstall_job(record: dict | None) -> None:
         logger.exception("The unstarted uninstall action job %s could not be discarded.", record.get("server_job_id"))
 
 
+def _job_age_seconds(job: dict, path: Path) -> float | None:
+    """Seconds since the job was created (``created_at``; the file's modified time when that cannot be read), or None when neither is known."""
+    now = datetime.now(timezone.utc)
+    try:
+        created = datetime.fromisoformat(str(job.get("created_at")))
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        return (now - created).total_seconds()
+    except (TypeError, ValueError):
+        pass
+    try:
+        return now.timestamp() - path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _expire_stale_remove_jobs(plugin_id: str) -> None:
+    """1.18.72: mark this module's remove jobs that have been pending longer than REMOVE_JOB_STALE_SECONDS as failed (stage ``abandoned``), so
+    ``_remove_already_pending`` no longer counts them. A job that never left ``queued`` also has its unstarted uninstall action job deleted.
+    Called under ``_RemoveQueueLock``. Another module's job and a job that is not a remove are never touched. Never raises."""
+    try:
+        paths = list(JOBS_ROOT.glob("*.json")) if JOBS_ROOT.is_dir() else []
+    except OSError:
+        return
+    for path in paths:
+        try:
+            job = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(job, dict) or job.get("action") != "remove" or job.get("plugin_id") != plugin_id:
+                continue
+            was = job.get("status")
+            if was not in _REMOVE_PENDING_STATES:
+                continue
+            age = _job_age_seconds(job, path)
+            if age is None or age <= REMOVE_JOB_STALE_SECONDS:
+                continue
+            record = job.get("uninstall_action") if isinstance(job.get("uninstall_action"), dict) else None
+            if was == "queued":
+                _discard_unstarted_uninstall_job(record)
+            job["status"] = "failed"
+            job["stage"] = "abandoned"
+            job["finished_at"] = _utcnow()
+            job["error"] = "The uninstall did not finish and was treated as abandoned."
+            job["error_type"] = "StaleRemoveJob"
+            warnings = job.get("warnings") if isinstance(job.get("warnings"), list) else []
+            job["warnings"] = [*warnings, "The uninstall did not finish in time and was treated as abandoned, so a new uninstall could be queued."][:10]
+            _atomic_json(path, job)
+        except (OSError, ValueError):
+            logger.exception("A stale remove job file could not be checked: %s", path.name)
+
+
 def queue_remove(plugin_id: str, requested_by: str | None = None, confirm_without_hand_back=None, actor=None) -> dict:
     if not plugin_id or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for ch in plugin_id):
         raise ModuleManagerError("Invalid module id.")
@@ -786,6 +840,7 @@ def queue_remove(plugin_id: str, requested_by: str | None = None, confirm_withou
     # 1.18.71: one remove per module at a time. The check, the uninstall action's job file and the remove job file are written under one
     # short lock, so a second POST /remove/ is refused before it creates anything.
     with _RemoveQueueLock():
+        _expire_stale_remove_jobs(plugin_id)  # 1.18.72: a lost job must not block every later uninstall
         if _remove_already_pending(plugin_id):
             raise ModuleManagerError(f"An uninstall of {plugin_id} is already queued or running. Wait for it to finish.")
         # 1.18.70 (AD-90): the module's own uninstall action, if its manifest names one. No key adds nothing to the job.
